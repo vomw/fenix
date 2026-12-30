@@ -42,7 +42,7 @@ the complete Firefox source tree into this repository and commits the
 result. The APK workflow then checks out this repository only; it does not
 clone or use a remote source repository.
 
-The APK workflow is manual or tag-triggered (`v*`). It uses Java 21 and the
+The APK workflow is manual or tag-triggered (`v*`). It uses Java 25 and the
 Android SDK/build tools already present on `ubuntu-latest`. It installs the
 missing Android emulator package through the runner's existing `sdkmanager`,
 because this Firefox revision requires the emulator directory during
@@ -51,7 +51,7 @@ Bundletool JAR to the runner's temporary directory. Change this top-level value
 only when the source baseline requires it:
 
 ```yaml
-JAVA_VERSION: '21'
+JAVA_VERSION: '25'
 ```
 
 This Firefox revision expects its Android command-line tool at
