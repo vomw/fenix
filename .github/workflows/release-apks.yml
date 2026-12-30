@@ -91,6 +91,7 @@ jobs:
           ac_add_options --with-gradle=$GITHUB_WORKSPACE/gradlew
           export MOZILLA_OFFICIAL=1
           EOF
+          export MOZCONFIG="$mozconfig"
           echo "MOZCONFIG=$mozconfig" >> "$GITHUB_ENV"
           ./mach configure
 
