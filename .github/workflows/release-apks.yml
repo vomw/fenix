@@ -79,17 +79,22 @@ jobs:
         run: |
           set -euo pipefail
           android_sdk="${ANDROID_SDK_ROOT:-${ANDROID_HOME:?ANDROID_SDK_ROOT or ANDROID_HOME must be set}}"
+          sdkmanager="$(find "$android_sdk/cmdline-tools" -type f -path '*/bin/sdkmanager' -print -quit)"
+          test -n "$sdkmanager" -a -x "$sdkmanager" || {
+            echo "No usable Android sdkmanager was found under $android_sdk/cmdline-tools." >&2
+            exit 1
+          }
           firefox_cli="$android_sdk/cmdline-tools/24.0/bin/android"
           if [[ ! -x "$firefox_cli" ]]; then
-            sdkmanager="$(find "$android_sdk/cmdline-tools" -type f -path '*/bin/sdkmanager' -print -quit)"
-            test -n "$sdkmanager" -a -x "$sdkmanager" || {
-              echo "No usable Android sdkmanager was found under $android_sdk/cmdline-tools." >&2
-              exit 1
-            }
             mkdir -p "$(dirname "$firefox_cli")"
             ln -sfn "$sdkmanager" "$firefox_cli"
           fi
           test -x "$firefox_cli"
+          if [[ ! -x "$android_sdk/emulator/emulator" ]]; then
+            yes | "$sdkmanager" --sdk_root="$android_sdk" --licenses >/dev/null || true
+            "$sdkmanager" --sdk_root="$android_sdk" emulator
+          fi
+          test -x "$android_sdk/emulator/emulator"
 
       - name: Configure the Android build
         shell: bash
