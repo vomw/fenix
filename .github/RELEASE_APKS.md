@@ -38,7 +38,7 @@ signing, and is not uploaded as an artifact.
 ## Workflow configuration
 
 Run **Fetch Firefox source required for Fenix builds** first. It synchronizes
-the complete sparse Firefox build tree into this repository and commits the
+the complete Firefox source tree into this repository and commits the
 result. The APK workflow then checks out this repository only; it does not
 clone or use a remote source repository.
 
@@ -51,11 +51,13 @@ source baseline requires it:
 JAVA_VERSION: '21'
 ```
 
-The fetch workflow stores the root `gradlew` and version catalog, the sibling
-`mobile/android/gradle/` and `mobile/android/android-components/` build
-directories, `third_party/`, and `mobile/android/fenix/`. These sibling paths
-are required by Fenix's Gradle settings. The build runs from
-`mobile/android/fenix` using the root wrapper at `../../../gradlew`.
+The fetch workflow stores the complete upstream Firefox source tree. This is
+intentional: Fenix's Gradle configuration invokes the root `mach` program to
+read Mozilla build configuration, and Mach requires the Firefox `build/`,
+`python/`, `testing/`, and `third_party/` modules in addition to
+`mobile/android/gradle/`, `mobile/android/android-components/`, and
+`mobile/android/fenix/`. The build runs from `mobile/android/fenix` using the
+root wrapper at `../../../gradlew`.
 
 The workflow signs the ABI split APKs after Gradle builds them. This is needed
 because this checkout intentionally has no source-level user-keystore signing

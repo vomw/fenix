@@ -34,10 +34,15 @@ jobs:
           set -euo pipefail
           required_files=(
             gradlew
+            mach
+            build/mach_initialize.py
             gradle/libs.versions.toml
             mobile/android/fenix/settings.gradle
           )
           required_directories=(
+            build
+            python
+            testing/mozbase/mozfile
             mobile/android/gradle
             mobile/android/android-components
             third_party
@@ -54,7 +59,7 @@ jobs:
               exit 1
             fi
           done
-          chmod +x gradlew
+          chmod +x gradlew mach
 
       - name: Restore the release keystore
         shell: bash
