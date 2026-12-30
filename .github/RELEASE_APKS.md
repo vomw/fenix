@@ -51,6 +51,11 @@ source baseline requires it:
 JAVA_VERSION: '21'
 ```
 
+This Firefox revision expects its Android command-line tool at
+`cmdline-tools/24.0/bin/android`. The workflow creates that runner-local
+compatibility link to the already-installed `sdkmanager` when the hosted SDK
+uses a different versioned directory.
+
 The fetch workflow stores the complete upstream Firefox source tree. This is
 intentional: Fenix's Gradle configuration invokes the root `mach` program to
 read Mozilla build configuration, and Mach requires the Firefox `build/`,
