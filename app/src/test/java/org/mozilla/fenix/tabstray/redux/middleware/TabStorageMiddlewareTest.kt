@@ -20,10 +20,14 @@ import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import mozilla.components.browser.state.action.TabListAction
+import mozilla.components.browser.state.engine.EngineMiddleware
 import mozilla.components.browser.state.state.BrowserState
 import mozilla.components.browser.state.state.TabSessionState
 import mozilla.components.browser.state.state.createTab
 import mozilla.components.browser.state.store.BrowserStore
+import mozilla.components.feature.session.SessionUseCases
+import mozilla.components.feature.tab.settings.data.TabSettings
+import mozilla.components.feature.tab.settings.fakes.FakeTabSettingsRepository
 import mozilla.components.feature.tabdata.coordinator.DefaultTabDataCoordinator
 import mozilla.components.feature.tabgroups.storage.data.TabGroup
 import mozilla.components.feature.tabgroups.storage.data.TabGroupData
@@ -35,6 +39,7 @@ import mozilla.components.support.utils.FakeDateTimeProvider
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.mozilla.fenix.components.AppStore
 import org.mozilla.fenix.components.tabs.DefaultTabRepository
 import org.mozilla.fenix.components.usecases.FenixBrowserUseCases
 import org.mozilla.fenix.ext.maxActiveTime
@@ -563,6 +568,7 @@ class TabStorageMiddlewareTest {
                         groups = listOf(displayGroup.copy(lastModified = fakeDateTimeProvider.currentTimeMillis()))
                     ),
                 backStack = TabsTrayState().backStack + ExpandedTabGroup(group = displayGroup),
+                config = TabsTrayState.TabsTrayConfig(tabGroupsEnabled = true),
                 hasTabDataLoaded = true,
             )
 
@@ -659,6 +665,7 @@ class TabStorageMiddlewareTest {
                             tabCount = selectedTabs.size,
                         ),
                     tabGroupState = TabsTrayState.TabGroupState(groups = expectedTabGroupList),
+                    config = TabsTrayState.TabsTrayConfig(tabGroupsEnabled = true),
                     hasTabDataLoaded = true,
                 )
 
@@ -749,6 +756,7 @@ class TabStorageMiddlewareTest {
                             tabCount = tabs.size,
                         ),
                     tabGroupState = TabsTrayState.TabGroupState(groups = expectedTabGroupList),
+                    config = TabsTrayState.TabsTrayConfig(tabGroupsEnabled = true),
                     hasTabDataLoaded = true,
                 )
 
@@ -824,6 +832,7 @@ class TabStorageMiddlewareTest {
                             tabCount = tabs.size,
                         ),
                     tabGroupState = TabsTrayState.TabGroupState(groups = expectedTabGroupList),
+                    config = TabsTrayState.TabsTrayConfig(tabGroupsEnabled = true),
                     hasTabDataLoaded = true,
                 )
 
@@ -869,16 +878,62 @@ class TabStorageMiddlewareTest {
                             tabCount = 1,
                         ),
                     tabGroupState = TabsTrayState.TabGroupState(groups = expectedTabGroupList),
+                    config = TabsTrayState.TabsTrayConfig(tabGroupsEnabled = true),
                     hasTabDataLoaded = true,
                 )
 
-            store.dispatch(TabGroupAction.TabAddedToExistingTabGroup(tabId = tab.id, groupId = existingGroup.id))
+            store.dispatch(
+                TabGroupAction.TabAddedToExistingTabGroup(
+                    tabId = tab.id,
+                    groupId = existingGroup.id,
+                    groupTitle = "Tab Group 1",
+                )
+            )
 
             runCurrent()
             advanceUntilIdle()
 
             assertEquals(expectedState, store.state)
         }
+
+    @Test
+    fun `WHEN a new tab is added to a group THEN a homepage tab is created and assigned to that group`() = runTest {
+        val existingTab = createTab(url = "https://www.mozilla.org", id = "existing")
+        val browserStore =
+            BrowserStore(
+                initialState = BrowserState(tabs = listOf(existingTab)),
+                middleware = EngineMiddleware.create(engine = mockk(relaxed = true), scope = backgroundScope),
+            )
+        val storedGroup = fakeGroup()
+        val repository = createRepository(initialTabGroups = listOf(storedGroup))
+        val group = createTabGroup(id = storedGroup.id, title = storedGroup.title)
+        val tabsUseCases = TabsUseCases(store = browserStore)
+        val fenixBrowserUseCases =
+            FenixBrowserUseCases(
+                appStore = AppStore(),
+                browserStore = browserStore,
+                tabsUseCases = tabsUseCases,
+                loadUrlUseCase = SessionUseCases(browserStore).loadUrl,
+                searchUseCases = mockk(relaxed = true),
+                homepageTitle = "",
+                profiler = null,
+            )
+        val store =
+            createStore(
+                tabGroupRepository = repository,
+                browserStore = browserStore,
+                fenixBrowserUseCases = fenixBrowserUseCases,
+                tabGroupsEnabled = true,
+            )
+
+        store.dispatch(TabGroupAction.AddNewTabToGroupClicked(group = group))
+
+        runCurrent()
+        advanceUntilIdle()
+
+        val newTab = browserStore.state.tabs.single { it.id != "existing" }
+        assertEquals(group.id, repository.tabGroupDataFlow.first().tabGroupAssignments[newTab.id])
+    }
 
     @Test
     fun `WHEN a user creates a group with multiple tabs THEN the tabs become blocked next to each other`() = runTest {
@@ -1537,7 +1592,13 @@ class TabStorageMiddlewareTest {
             runCurrent()
             advanceUntilIdle()
 
-            store.dispatch(TabGroupAction.TabAddedToExistingTabGroup(tabId = tabAdded.id, groupId = existingGroup.id))
+            store.dispatch(
+                TabGroupAction.TabAddedToExistingTabGroup(
+                    tabId = tabAdded.id,
+                    groupId = existingGroup.id,
+                    groupTitle = "Tab Group 1",
+                )
+            )
 
             runCurrent()
             advanceUntilIdle()
@@ -1628,6 +1689,7 @@ class TabStorageMiddlewareTest {
                                 )
                             )
                     ),
+                config = TabsTrayState.TabsTrayConfig(tabGroupsEnabled = true),
                 hasTabDataLoaded = true,
             )
 
@@ -1916,6 +1978,7 @@ class TabStorageMiddlewareTest {
                         groups = expectedTabGroupList,
                         dragProcessingState = TabsTrayState.DragProcessingState.COMPLETED,
                     ),
+                config = TabsTrayState.TabsTrayConfig(tabGroupsEnabled = true),
                 hasTabDataLoaded = true,
             )
 
@@ -1977,6 +2040,7 @@ class TabStorageMiddlewareTest {
                         groups = expectedTabGroupList,
                         dragProcessingState = TabsTrayState.DragProcessingState.COMPLETED,
                     ),
+                config = TabsTrayState.TabsTrayConfig(tabGroupsEnabled = true),
                 hasTabDataLoaded = true,
             )
 
@@ -2033,6 +2097,7 @@ class TabStorageMiddlewareTest {
                         groups = expectedTabGroupList,
                         dragProcessingState = TabsTrayState.DragProcessingState.COMPLETED,
                     ),
+                config = TabsTrayState.TabsTrayConfig(tabGroupsEnabled = true),
                 hasTabDataLoaded = true,
             )
 
@@ -2696,10 +2761,17 @@ class TabStorageMiddlewareTest {
                     DefaultTabRepository(
                         browserStore = browserStore,
                         tabsUseCases = TabsUseCases(store = browserStore),
+                        fenixBrowserUseCases = fenixBrowserUseCases,
                     ),
                 tabGroupRepository = tabGroupRepository,
-                isInactiveTabsEnabled = { inactiveTabsEnabled },
-                isTabGroupsEnabled = { tabGroupsEnabled },
+                tabSettingsRepository =
+                    FakeTabSettingsRepository(
+                        initialSettingsSnapshot =
+                            TabSettings(
+                                tabGroupsEnabled = tabGroupsEnabled,
+                                inactiveTabsEnabled = inactiveTabsEnabled,
+                            )
+                    ),
                 scope = backgroundScope,
                 dispatcher = StandardTestDispatcher(testScheduler),
                 dateTimeProvider = dateTimeProvider,

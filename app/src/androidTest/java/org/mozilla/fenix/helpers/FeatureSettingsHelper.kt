@@ -66,9 +66,6 @@ interface FeatureSettingsHelper {
     /** Accept or not the terms of service. */
     var isTermsOfServiceAccepted: Boolean
 
-    /** Enable or disable the private mode and stories entry point. */
-    var isPrivateModeAndStoriesEntryPointEnabled: Boolean
-
     /**
      * The Open links in External apps settings, between the following options:
      * - Ask before opening
@@ -83,14 +80,14 @@ interface FeatureSettingsHelper {
     /** Indicates if the shake to summarize toolbar CFR was displayed to the user. */
     var hasSeenShakeToSummarizeToolbarCfr: Boolean
 
-    /** Enable or disable the shake to summarize feature flag. */
-    var shakeToSummarizeFeatureFlagEnabled: Boolean
-
     /** Enable or disable expanded toolbar layout. */
     var shouldUseExpandedToolbar: Boolean
 
     /** Enable or disable the tab strip (the "Show tab bar" customization). */
     var isTabStripEnabled: Boolean
+
+    /** Enable or disable the tab groups strip. */
+    var isTabGroupsStripEnabled: Boolean
 
     /** Whether the Native Share Sheet feature is enabled. */
     var nativeShareSheetEnabled: Boolean
@@ -101,6 +98,12 @@ interface FeatureSettingsHelper {
     /** Whether trending and recent searches are shown on the Homepage search. */
     var isHomepageTrendingRecentSearchEnabled: Boolean
 
+    /** Whether the Collections to Tab Groups migration runs. */
+    var isCollectionsToTabGroupsMigrationEnabled: Boolean
+
+    /** Whether the Collections UI is hidden. */
+    var isCollectionsUiHidden: Boolean
+
     /** Whether Google Lens feature is enabled. */
     var isGoogleLensIntegrationEnabled: Boolean
 
@@ -110,11 +113,14 @@ interface FeatureSettingsHelper {
     /** Whether FxSuggest feature is enabled. */
     var isFxSuggestEnabled: Boolean
 
-    /** Whether the Android PDF tools are shown in the PDF viewer. */
-    var isPdfToolsEnabled: Boolean
-
     /** Whether the current URL is shown separate from the addressbar when tapped. */
     var showAddressBarInFocusMode: Boolean
+
+    /** Whether trending searches are shown in the search suggestions. */
+    var isTrendingSearchSuggestionsEnabled: Boolean
+
+    /** Whether search suggestions (including trending searches) are shown in private browsing. */
+    var shouldShowSearchSuggestionsInPrivate: Boolean
 
     /**
      * The crash reporting preference, between the following options:

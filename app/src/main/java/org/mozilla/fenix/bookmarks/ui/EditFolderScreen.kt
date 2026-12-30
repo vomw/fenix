@@ -12,7 +12,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
@@ -25,10 +24,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.testTag
+import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.unit.dp
 import mozilla.appservices.places.BookmarkRoot
 import mozilla.components.compose.base.annotation.FlexibleWindowLightDarkPreview
 import mozilla.components.compose.base.button.IconButton
+import mozilla.components.compose.base.list.IconListItem
 import mozilla.components.compose.base.textfield.TextField
 import mozilla.components.ui.icons.R as iconsR
 import org.mozilla.fenix.R
@@ -41,11 +44,11 @@ import org.mozilla.fenix.bookmarks.BookmarksListSortOrder
 import org.mozilla.fenix.bookmarks.BookmarksSnackbarState
 import org.mozilla.fenix.bookmarks.BookmarksState
 import org.mozilla.fenix.bookmarks.BookmarksStore
+import org.mozilla.fenix.bookmarks.BookmarksTestTag.EDIT_BOOKMARK_FOLDER_TITLE_TEXT_FIELD
 import org.mozilla.fenix.bookmarks.DeletionDialogAction
 import org.mozilla.fenix.bookmarks.DeletionDialogState
 import org.mozilla.fenix.bookmarks.EditFolderAction
 import org.mozilla.fenix.bookmarks.OpenTabsConfirmationDialog
-import org.mozilla.fenix.compose.list.IconListItem
 import org.mozilla.fenix.theme.FirefoxTheme
 
 /** Top-level composable for the "Edit folder" screen */
@@ -87,21 +90,25 @@ internal fun EditFolderScreen(
                     placeholder = "",
                     errorText = "",
                     modifier =
-                        Modifier.padding(
-                            start = 16.dp,
-                            end = 16.dp,
-                            top = 32.dp,
-                        ),
+                        Modifier.semantics {
+                                testTagsAsResourceId = true
+                                testTag = EDIT_BOOKMARK_FOLDER_TITLE_TEXT_FIELD
+                            }
+                            .padding(
+                                start = FirefoxTheme.layout.space.static200,
+                                end = FirefoxTheme.layout.space.static200,
+                                top = FirefoxTheme.layout.space.static400,
+                            ),
                     label = stringResource(R.string.bookmark_name_label_normal_case),
                 )
 
-                Spacer(modifier = Modifier.height(24.dp))
+                Spacer(modifier = Modifier.height(FirefoxTheme.layout.space.static300))
 
                 Text(
                     stringResource(R.string.bookmark_save_in_label),
                     color = MaterialTheme.colorScheme.onSurface,
                     style = FirefoxTheme.typography.body2,
-                    modifier = Modifier.padding(start = 16.dp),
+                    modifier = Modifier.padding(start = FirefoxTheme.layout.space.static200),
                 )
 
                 IconListItem(
@@ -114,7 +121,6 @@ internal fun EditFolderScreen(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class) // TopAppBar
 @Composable
 private fun EditFolderTopBar(
     onBackClick: () -> Unit,

@@ -7,6 +7,7 @@ package org.mozilla.fenix.onboarding.view
 import org.junit.Assert.assertEquals
 import org.junit.Test
 import org.mozilla.fenix.R
+import org.mozilla.fenix.nimbus.MarketingCardVariant
 
 class OnboardingPageUiDataTest {
 
@@ -43,6 +44,13 @@ class OnboardingPageUiDataTest {
     }
 
     @Test
+    fun `GIVEN a pairing install sequence WHEN sequenceId() is called THEN should map to the correct sequence id`() {
+        val pages = listOf(termsOfServicePageUiData, syncPairingPageUiData)
+
+        assertEquals("terms_of_service_sync_pairing", pages.telemetrySequenceId())
+    }
+
+    @Test
     fun `GIVEN a single known page WHEN sequenceId() called THEN should map to the correct sequence id`() {
         val expected = "default"
         val actual = listOf(defaultBrowserPageUiData).telemetrySequenceId()
@@ -71,6 +79,16 @@ val syncPageUiData =
         secondaryButtonLabel = "sync secondary button text",
     )
 
+val syncPairingPageUiData =
+    OnboardingPageUiData(
+        type = OnboardingPageUiData.Type.SYNC_PAIRING,
+        imageRes = R.drawable.nova_onboarding_sync_qr,
+        title = "sync pairing title",
+        description = "sync pairing body",
+        primaryButtonLabel = "sync pairing scan button text",
+        secondaryButtonLabel = "sync pairing email button text",
+    )
+
 val termsOfServicePageUiData =
     OnboardingPageUiData(
         type = OnboardingPageUiData.Type.TERMS_OF_SERVICE,
@@ -78,6 +96,33 @@ val termsOfServicePageUiData =
         title = "terms of service title",
         description = "terms of service body",
         primaryButtonLabel = "terms of service primary button text",
+        termsOfService =
+            OnboardingTermsOfService(
+                lineOneText = "terms of service line one text",
+                lineOneLinkText = "terms of service line one link text",
+                lineOneLinkUrl = "terms of service line one link url",
+                lineTwoText = "terms of service line two text",
+                lineTwoLinkText = "terms of service line two link text",
+                lineTwoLinkUrl = "terms of service line two link url",
+                lineThreeText = "terms of service line three text",
+                lineThreeLinkText = "terms of service line three link text",
+            ),
+    )
+
+val marketingDataPageUiData =
+    OnboardingPageUiData(
+        type = OnboardingPageUiData.Type.MARKETING_DATA,
+        imageRes = R.drawable.ic_high_five,
+        title = "marketing data title",
+        description = "marketing data body",
+        primaryButtonLabel = "marketing data button text",
+        marketingData =
+            OnboardingMarketingData(
+                marketingCardVariant = MarketingCardVariant.DEFAULT,
+                bodyOneText = "marketing data body one",
+                bodyOneLinkText = "marketing data body one link",
+                bodyTwoText = "marketing data body two",
+            ),
     )
 
 private val allKnownPages =

@@ -8,6 +8,7 @@ package org.mozilla.fenix.ipprotection.store
 
 import android.os.SystemClock
 import mozilla.components.ExperimentalAndroidComponentsApi
+import mozilla.components.concept.engine.ipprotection.IPProtectionHandler
 import mozilla.components.concept.engine.ipprotection.ServiceState
 import mozilla.components.feature.ipprotection.store.ActivationOperation
 import mozilla.components.feature.ipprotection.store.CachedLocationStatus
@@ -16,7 +17,7 @@ import mozilla.components.feature.ipprotection.store.state.AccountStatus
 import mozilla.components.feature.ipprotection.store.state.Country
 import mozilla.components.feature.ipprotection.store.state.IPProtectionState
 import mozilla.components.feature.ipprotection.store.state.Location
-import mozilla.components.feature.ipprotection.store.state.Recommended
+import mozilla.components.feature.ipprotection.store.state.ProxyRequest
 import mozilla.components.lib.state.Middleware
 import mozilla.components.lib.state.Store
 import mozilla.components.support.ktx.kotlin.toSnakeCase
@@ -26,16 +27,19 @@ import org.mozilla.geckoview.IPProtectionController.IPProxyException
 
 /**
  * [Middleware] that records telemetry for the FxA authentication and authorization initiated through IP Protection as
- * well as if a network error is encountered when user tries to toggle the VPN.
+ * well as if a network error is encountered when user tries to toggle the VPN. It also records the
+ * `vpn.enabled_by_user` Nimbus targeting event when a request to activate the VPN starts.
  *
  * A flow is considered complete when the status leaves [AccountStatus.AwaitingAuthentication] or
  * [AccountStatus.AwaitingAuthorization] for a successful state. The flow duration is measured from when the status
  * first enters the corresponding `Requesting*` state.
  *
+ * @param recordNimbusEvent records a Nimbus targeting event by its id.
  * @param currentTimeInMillis the current time in milliseconds, used to measure how long the corresponding flow takes.
  */
 internal class IPProtectionTelemetryMiddleware(
-    private val currentTimeInMillis: () -> Long = { SystemClock.elapsedRealtime() }
+    private val recordNimbusEvent: (String) -> Unit,
+    private val currentTimeInMillis: () -> Long = { SystemClock.elapsedRealtime() },
 ) : Middleware<IPProtectionState, IPProtectionAction> {
 
     private var authenticationFlowStartMs: Long? = null
@@ -52,11 +56,13 @@ internal class IPProtectionTelemetryMiddleware(
         // is nothing stopping them accessing the feature very quickly through the menu or settings, and running into
         // the said problem.
         when (action) {
+            is IPProtectionAction.ActivationAction.ProxyRequestStarted -> handleProxyRequestStarted(action.request)
             is IPProtectionAction.ActivationAction.ToggleFailed ->
                 handleToggleFailedAction(store.state, action.error, action.operation)
             is IPProtectionAction.LocationAction.LocationSwitchFailed ->
                 handleLocationSwitchFailed(store.state, action.error)
-            is IPProtectionAction.LocationAction.LocationUpdateFailed -> handleLocationUpdateFailed(action.error)
+            is IPProtectionAction.LocationAction.LocationUpdateFailed ->
+                handleLocationUpdateFailed(store.state, action.error)
             is IPProtectionAction.LocationAction.LocationChanged -> handleLocationChanged(store.state, action)
             is IPProtectionAction.LocationAction.LocationReset -> handleLocationReset(store.state, action)
             is IPProtectionAction.LocationAction.PersistedLocationUnavailable ->
@@ -135,9 +141,17 @@ internal class IPProtectionTelemetryMiddleware(
         }
     }
 
+    // Recorded when activation is requested, not once the VPN is active: an attempt that later fails still counts as
+    // use, and so does the activation that follows enrollment.
+    private fun handleProxyRequestStarted(request: ProxyRequest) {
+        if (request is ProxyRequest.Activate) {
+            recordNimbusEvent("vpn.enabled_by_user")
+        }
+    }
+
     private fun handleToggleFailedAction(
         state: IPProtectionState,
-        error: Throwable?,
+        error: IPProtectionHandler.RequestError?,
         operation: ActivationOperation,
     ) {
         if (
@@ -148,11 +162,12 @@ internal class IPProtectionTelemetryMiddleware(
         }
         Vpn.errorEncountered.record(
             Vpn.ErrorEncounteredExtra(
-                errorCode = errorCodeOf(error),
+                errorCode = errorCodeOf(error?.cause),
                 operation = operation.name.toSnakeCase(),
                 serviceState = state.serviceStatus.name.toSnakeCase(),
                 proxyState = state.proxyStatus.toString().toSnakeCase(),
                 accountState = state.accountState.status.name.toSnakeCase(),
+                authProvider = state.currentAuthProvider.name.toSnakeCase(),
             )
         )
     }
@@ -204,21 +219,26 @@ internal class IPProtectionTelemetryMiddleware(
         )
     }
 
-    private fun handleLocationSwitchFailed(state: IPProtectionState, error: Throwable?) {
-        Vpn.locationSwitchError.record(extra = Vpn.LocationSwitchErrorExtra(errorCode = errorCodeOf(error)))
-        Vpn.locationChanged.record(
-            Vpn.LocationChangedExtra(
-                to = (state.locationState.previousLocation ?: Recommended).label,
-                operation = LocationChangeOperation.Reset.name.toSnakeCase(),
-                proxyState = state.proxyStatus.toString().toSnakeCase(),
-            )
+    private fun handleLocationSwitchFailed(state: IPProtectionState, error: IPProtectionHandler.RequestError?) {
+        Vpn.locationSwitchError.record(
+            extra =
+                Vpn.LocationSwitchErrorExtra(
+                    errorCode = errorCodeOf(error?.cause),
+                    authProvider = state.currentAuthProvider.name.toSnakeCase(),
+                )
         )
     }
 
     // The location list is fetched over the GeckoView event dispatcher, which rejects with an
     // exception that carries no message, so we report the class name instead of an error code.
-    private fun handleLocationUpdateFailed(error: Throwable) {
-        Vpn.locationUpdateError.record(extra = Vpn.LocationUpdateErrorExtra(errorCode = error::class.simpleName))
+    private fun handleLocationUpdateFailed(state: IPProtectionState, error: IPProtectionHandler.RequestError) {
+        Vpn.locationUpdateError.record(
+            extra =
+                Vpn.LocationUpdateErrorExtra(
+                    errorCode = error.cause::class.simpleName,
+                    authProvider = state.currentAuthProvider.name.toSnakeCase(),
+                )
+        )
     }
 
     // FIXME(IPP) the engine should pass the error code through: https://bugzilla.mozilla.org/show_bug.cgi?id=2066553
@@ -246,7 +266,6 @@ private val Location.label: String
 private enum class LocationChangeOperation {
     UserAction,
     Restore,
-    Reset,
 }
 
 private enum class LocationResetOperation {

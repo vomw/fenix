@@ -2,8 +2,6 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
 
-@file:OptIn(ExperimentalAndroidComponentsApi::class)
-
 package org.mozilla.fenix.settings.ipprotection
 
 import android.os.Bundle
@@ -17,20 +15,18 @@ import androidx.fragment.compose.content
 import androidx.lifecycle.lifecycleScope
 import androidx.navigation.NavController
 import androidx.navigation.fragment.findNavController
-import mozilla.components.ExperimentalAndroidComponentsApi
 import mozilla.components.feature.ipprotection.IPProtectionWarningBinding
 import mozilla.components.feature.ipprotection.store.IPProtectionAction
 import mozilla.components.feature.ipprotection.store.IPProtectionStore
 import mozilla.components.feature.ipprotection.store.state.Location
-import mozilla.components.feature.ipprotection.store.state.isActivationInFlight
 import mozilla.components.lib.state.ext.observeAsComposableState
 import mozilla.components.support.base.feature.ViewBoundFeatureWrapper
-import org.mozilla.fenix.GleanMetrics.Vpn
 import org.mozilla.fenix.R
 import org.mozilla.fenix.components.components
 import org.mozilla.fenix.e2e.SystemInsetsPaddedFragment
 import org.mozilla.fenix.ext.requireComponents
 import org.mozilla.fenix.home.HomeFragmentDirections
+import org.mozilla.fenix.ipprotection.recordProxyUnavailable
 import org.mozilla.fenix.ipprotection.ui.IPProtectionSnackbarBinding
 import org.mozilla.fenix.snackbar.FenixSnackbarDelegate
 import org.mozilla.fenix.theme.FirefoxTheme
@@ -50,14 +46,12 @@ class IPProtectionLocationsFragment : Fragment(), SystemInsetsPaddedFragment {
         val selectedLocation =
             components.ipProtection.store.observeAsComposableState { it.locationState.selectedLocation }.value
         val locations = components.ipProtection.store.observeAsComposableState { it.locationState.locations }.value
-        val isActivating = components.ipProtection.store.observeAsComposableState { it.isActivationInFlight }.value
 
         FirefoxTheme {
             IPProtectionLocationsScreen(
                 selectedLocation = selectedLocation,
                 locations = locations,
                 snackbarHostState = snackbarHostState,
-                isActivating = isActivating,
                 onNavigateBack = { findNavController().popBackStack() },
                 onLocationSelected = ::handleSelectedLocation,
             )
@@ -84,12 +78,13 @@ class IPProtectionLocationsFragment : Fragment(), SystemInsetsPaddedFragment {
             view = view,
         )
 
+        val ipProtectionStore = requireComponents.ipProtection.store
         ipProtectionWarningBinding.set(
             feature =
                 IPProtectionWarningBinding(
-                    store = requireComponents.ipProtection.store,
+                    store = ipProtectionStore,
                     proxyUnavailable = {
-                        Vpn.proxyUnavailable.record()
+                        ipProtectionStore.recordProxyUnavailable()
                         findNavController().navigate(HomeFragmentDirections.actionGlobalIpProtectionUnavailableDialog())
                     },
                 ),

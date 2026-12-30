@@ -4,16 +4,16 @@
 
 package org.mozilla.fenix.onboarding.view
 
-import android.content.res.Configuration
 import androidx.activity.compose.BackHandler
 import androidx.annotation.VisibleForTesting
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
+import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.foundation.layout.BoxWithConstraintsScope
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -27,98 +27,65 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.paint
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalConfiguration
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.dp
-import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import mozilla.components.compose.base.PagerIndicator
 import mozilla.components.compose.base.annotation.FlexibleWindowLightDarkPreview
+import mozilla.components.compose.base.button.TextButton
 import mozilla.components.lib.state.ext.observeAsComposableState
+import mozilla.components.service.fxa.manager.AccountState
+import mozilla.components.service.fxa.store.SyncState
 import org.mozilla.fenix.R
 import org.mozilla.fenix.components.components
+import org.mozilla.fenix.nimbus.FxNimbus
 import org.mozilla.fenix.theme.FirefoxTheme
-import org.mozilla.fenix.utils.isLargeScreenSize
-
-/** The small device max height. The value comes from [org.mozilla.fenix.ext.isTallWindow]. */
-private val SMALL_SCREEN_MAX_HEIGHT = 570.dp
 
 /**
  * A screen for displaying onboarding.
  *
  * @param pagesToDisplay List of pages to be displayed in onboarding pager ui.
  * @param initialPageIndex The initial page index of the pager.
- * @param onMakeFirefoxDefaultClick Invoked when positive button on default browser page is clicked.
- * @param onSkipDefaultClick Invoked when negative button on default browser page is clicked.
- * @param onSignInButtonClick Invoked when the positive button on the sign in page is clicked.
- * @param onSkipSignInClick Invoked when the negative button on the sign in page is clicked.
- * @param termsOfServiceEventHandler Invoked when the primary button on the terms of service page is clicked.
- * @param onMarketingDataLearnMoreClick callback for when the user clicks the learn more text link
- * @param onMarketingOptInToggle callback for when the user toggles the opt-in checkbox
- * @param onMarketingDataContinueClick callback for when the user clicks the continue button on the marketing data opt
- *   out screen.
- * @param onMarketingDataSkipClick callback for when the user clicks the skip button on the marketing data opt out
- *   screen.
+ * @param onAction Invoked when the user interacts with an onboarding card.
  * @param onFinish Invoked when the onboarding is completed.
- * @param onImpression Invoked when a page in the pager is displayed.
- * @param currentIndex callback for when the current horizontal pager page changes
- * @param onNavigateToNextPage callback for when the user navigates to the next page in onboarding.
+ * @param onPageChanged Invoked when the pager moves to a page, with the page index and whether the pager moved forward.
  */
 @Composable
-@Suppress("LongParameterList", "LongMethod")
-fun OnboardingScreen(
+internal fun OnboardingScreen(
     pagesToDisplay: MutableList<OnboardingPageUiData>,
     initialPageIndex: Int,
-    onMakeFirefoxDefaultClick: () -> Unit,
-    onSkipDefaultClick: () -> Unit,
-    onSignInButtonClick: () -> Unit,
-    onSkipSignInClick: () -> Unit,
-    termsOfServiceEventHandler: OnboardingTermsOfServiceEventHandler,
-    onMarketingDataLearnMoreClick: () -> Unit,
-    onMarketingOptInToggle: (optIn: Boolean) -> Unit,
-    onMarketingDataContinueClick: (allowMarketingDataCollection: Boolean) -> Unit,
-    onMarketingDataSkipClick: () -> Unit,
+    onAction: (OnboardingAction) -> Unit,
     onFinish: (pageType: OnboardingPageUiData) -> Unit,
-    onImpression: (pageType: OnboardingPageUiData) -> Unit,
-    currentIndex: (index: Int) -> Unit,
-    onNavigateToNextPage: () -> Unit,
+    onPageChanged: (index: Int, isForwardNavigation: Boolean) -> Unit,
 ) {
     val coroutineScope = rememberCoroutineScope()
+    // Pages can be appended from a background thread. Create a copy per composition so the pager's page count always
+    // matches the page states built in `OnboardingContent`.
+    val pages = pagesToDisplay.toList()
     val pagerState =
         rememberPagerState(
-            initialPage = resumedPageIndex(initialPageIndex, pagesToDisplay.size),
-            pageCount = { pagesToDisplay.size },
+            initialPage = resumedPageIndex(initialPageIndex, pages.size),
+            pageCount = { pages.size },
         )
-    val isSignedIn: State<Boolean?> =
-        components.backgroundServices.syncStore.observeAsComposableState { it.account != null }
+    val isSignedIn by components.backgroundServices.syncStore.observeAsComposableState(::isAccountAuthenticated)
     val isSetToDefault by components.appStore.observeAsComposableState { it.isDefaultBrowser }
-    var lastSettledPage by remember { mutableIntStateOf(pagerState.settledPage) }
 
-    LaunchedEffect(pagerState) {
-        snapshotFlow { pagerState.currentPage }
-            .distinctUntilChanged()
-            .collect { page ->
-                if (page > lastSettledPage) {
-                    onNavigateToNextPage()
-                }
-                currentIndex(page)
-                lastSettledPage = page
-            }
+    PageChangedEffect(pagerState, onPageChanged)
+
+    if (FxNimbus.features.onboardingHaptics.value().enabled) {
+        OnboardingPagerHaptics(pagerState)
     }
 
     BackHandler(enabled = pagerState.currentPage > 0) {
@@ -137,68 +104,36 @@ fun OnboardingScreen(
         }
     }
 
-    val hasScrolledToNextPage = remember { mutableStateOf(false) }
-
-    LaunchedEffect(isSignedIn.value, isSetToDefault) {
-        val scrollToNextCard =
-            shouldLaunchEffectScrollToNextPage(
-                isSignedIn = isSignedIn,
-                isSetToDefault = isSetToDefault,
-                pagesToDisplay = pagesToDisplay,
-                pagerState = pagerState,
-            )
-
-        if (scrollToNextCard && !hasScrolledToNextPage.value) {
-            scrollToNextPageOrDismiss()
-            hasScrolledToNextPage.value = true
-        }
-    }
-
-    LaunchedEffect(pagerState) {
-        snapshotFlow { pagerState.currentPage }
-            .collect { page ->
-                onImpression(pagesToDisplay[page])
-            }
-    }
+    OnboardingAutoAdvanceEffects(
+        isSignedIn = isSignedIn,
+        isSetToDefault = isSetToDefault,
+        pagerState = pagerState,
+        pagesToDisplay = pagesToDisplay,
+        scrollToNextPageOrDismiss = scrollToNextPageOrDismiss,
+    )
 
     OnboardingContent(
-        pagesToDisplay = pagesToDisplay,
+        pagesToDisplay = pages,
         pagerState = pagerState,
-        onMakeFirefoxDefaultClick = {
-            setToDefaultClick(
-                isSetToDefault = isSetToDefault,
-                scrollToNextPageOrDismiss = scrollToNextPageOrDismiss,
-                onMakeFirefoxDefaultClick = onMakeFirefoxDefaultClick,
-            )
-        },
-        onMakeFirefoxDefaultSkipClick = {
-            onSkipDefaultClick()
-            scrollToNextPageOrDismiss()
-        },
-        onSignInButtonClick = {
-            onSignInButtonClick()
-            scrollToNextPageOrDismiss()
-        },
-        onSignInSkipClick = {
-            onSkipSignInClick()
-            scrollToNextPageOrDismiss()
-        },
-        termsOfServiceEventHandler = termsOfServiceEventHandler,
-        onAgreeAndConfirmTermsOfService = {
-            termsOfServiceEventHandler.onAcceptTermsButtonClicked()
-            scrollToNextPageOrDismiss()
-        },
-        onMarketingDataLearnMoreClick = onMarketingDataLearnMoreClick,
-        onMarketingOptInToggle = onMarketingOptInToggle,
-        onMarketingDataContinueClick = { allowMarketingDataCollection ->
-            onMarketingDataContinueClick(allowMarketingDataCollection)
-            scrollToNextPageOrDismiss()
-        },
-        onMarketingDataSkipClick = {
-            onMarketingDataSkipClick()
-            scrollToNextPageOrDismiss()
-        },
+        onAction = { action -> onCardAction(action, isSetToDefault, scrollToNextPageOrDismiss, onAction) },
     )
+}
+
+@VisibleForTesting
+internal fun onCardAction(
+    action: OnboardingAction,
+    isSetToDefault: Boolean,
+    scrollToNextPageOrDismiss: () -> Unit,
+    onAction: (OnboardingAction) -> Unit,
+) {
+    if (action == OnboardingAction.DefaultBrowser.SetAsDefaultClicked && isSetToDefault) {
+        scrollToNextPageOrDismiss()
+    } else {
+        onAction(action)
+        if (action.advancesToNextPage) {
+            scrollToNextPageOrDismiss()
+        }
+    }
 }
 
 /**
@@ -223,56 +158,130 @@ internal fun resumedPageIndex(pageIndex: Int, pageCount: Int): Int {
     return pageIndex.coerceIn(0, lastPageIndex)
 }
 
-private fun setToDefaultClick(
-    isSetToDefault: Boolean,
-    scrollToNextPageOrDismiss: () -> Unit,
-    onMakeFirefoxDefaultClick: () -> Unit,
+@Composable
+private fun PageChangedEffect(
+    pagerState: PagerState,
+    onPageChanged: (index: Int, isForwardNavigation: Boolean) -> Unit,
 ) {
-    if (isSetToDefault) {
-        scrollToNextPageOrDismiss()
-    } else {
-        onMakeFirefoxDefaultClick()
+    LaunchedEffect(pagerState) {
+        var previousPage = pagerState.settledPage
+        snapshotFlow { pagerState.currentPage }
+            .collect { page ->
+                onPageChanged(page, page > previousPage)
+                previousPage = page
+            }
     }
 }
 
-private fun shouldLaunchEffectScrollToNextPage(
-    isSignedIn: State<Boolean?>,
-    isSetToDefault: Boolean,
-    pagesToDisplay: List<OnboardingPageUiData>,
-    pagerState: PagerState,
-): Boolean {
-    val scrollToNextCardFromSignIn =
-        isSignedIn.value?.let {
-            scrollToNextCardFromSignIn(
-                pagesToDisplay,
-                pagerState.currentPage,
-                it,
-            )
-        } ?: false
+@Composable
+private fun OnboardingPagerHaptics(pagerState: PagerState) {
+    val haptic = LocalHapticFeedback.current
 
-    val scrollToNextCardFromSetToDefault =
-        scrollToNextCardFromSetToDefault(
-            pagesToDisplay,
-            pagerState.currentPage,
-            isSetToDefault,
-        )
+    LaunchedEffect(pagerState, haptic) {
+        var userDragged = false
+        var previousPage = pagerState.settledPage
 
-    val scrollToNextCard = scrollToNextCardFromSignIn || scrollToNextCardFromSetToDefault
+        launch {
+            pagerState.interactionSource.interactions.collect { interaction ->
+                when (interaction) {
+                    is DragInteraction.Start -> userDragged = true
+                    is DragInteraction.Cancel -> userDragged = false
+                }
+            }
+        }
 
-    return scrollToNextCard
+        snapshotFlow {
+            pagerState.isScrollInProgress to pagerState.settledPage
+        }
+            .collect { (isScrolling, settledPage) ->
+                if (!isScrolling) {
+                    if (userDragged && settledPage != previousPage) {
+                        haptic.performHapticFeedback(HapticFeedbackType.GestureEnd)
+                    }
+
+                    previousPage = settledPage
+                    userDragged = false
+                }
+            }
+    }
 }
 
-private fun scrollToNextCardFromSignIn(
+@VisibleForTesting
+internal fun isAccountAuthenticated(syncState: SyncState): Boolean =
+    syncState.accountState == AccountState.Authenticated
+
+@VisibleForTesting
+internal fun isSyncPage(
+    pagesToDisplay: List<OnboardingPageUiData>,
+    currentPageIndex: Int,
+): Boolean =
+    when (pagesToDisplay.getOrNull(currentPageIndex)?.type) {
+        OnboardingPageUiData.Type.SYNC_PAIRING,
+        OnboardingPageUiData.Type.SYNC_SIGN_IN -> true
+
+        else -> false
+    }
+
+/**
+ * Whether the pager should move to the next page right after [this] action is handled. Actions that return false either
+ * stay on the page or advance later once an external flow completes (default browser changed, sync pairing completed).
+ */
+@VisibleForTesting
+internal val OnboardingAction.advancesToNextPage: Boolean
+    get() =
+        when (this) {
+            OnboardingAction.DefaultBrowser.SkipClicked,
+            OnboardingAction.SyncSignIn.SkipClicked,
+            OnboardingAction.SyncPairing.SkipClicked,
+            OnboardingAction.TermsOfService.AcceptClicked,
+            is OnboardingAction.MarketingData.ContinueClicked,
+            OnboardingAction.MarketingData.SkipClicked -> true
+
+            OnboardingAction.DefaultBrowser.SetAsDefaultClicked,
+            OnboardingAction.SyncSignIn.SignInClicked,
+            OnboardingAction.SyncPairing.EmailClicked,
+            OnboardingAction.SyncPairing.ScanClicked,
+            is OnboardingAction.TermsOfService.TermsOfServiceLinkClicked,
+            is OnboardingAction.TermsOfService.PrivacyNoticeLinkClicked,
+            OnboardingAction.TermsOfService.ManagePrivacyPreferencesLinkClicked,
+            OnboardingAction.MarketingData.LearnMoreClicked,
+            is OnboardingAction.MarketingData.OptInToggled -> false
+        }
+
+/**
+ * Moves the onboarding past the current page when the action of that page is completed outside the pager (for example:
+ * signing in from a sync page or setting Firefox as the default browser from the default browser page).
+ */
+@VisibleForTesting
+@Composable
+internal fun OnboardingAutoAdvanceEffects(
+    isSignedIn: Boolean,
+    isSetToDefault: Boolean,
+    pagerState: PagerState,
+    pagesToDisplay: List<OnboardingPageUiData>,
+    scrollToNextPageOrDismiss: () -> Unit,
+) {
+    LaunchedEffect(isSignedIn) {
+        if (shouldScrollToNextCardFromSignIn(pagesToDisplay, pagerState.currentPage, isSignedIn)) {
+            scrollToNextPageOrDismiss()
+        }
+    }
+
+    LaunchedEffect(isSetToDefault) {
+        if (shouldScrollToNextCardFromSetToDefault(pagesToDisplay, pagerState.currentPage, isSetToDefault)) {
+            scrollToNextPageOrDismiss()
+        }
+    }
+}
+
+@VisibleForTesting
+internal fun shouldScrollToNextCardFromSignIn(
     pagesToDisplay: List<OnboardingPageUiData>,
     currentPageIndex: Int,
     isSignedIn: Boolean,
-): Boolean {
-    val indexOfSignInPage = pagesToDisplay.indexOfFirst { it.type == OnboardingPageUiData.Type.SYNC_SIGN_IN }
-    val currentPageIsSignInPage = currentPageIndex == indexOfSignInPage
-    return isSignedIn && currentPageIsSignInPage
-}
+): Boolean = isSignedIn && isSyncPage(pagesToDisplay, currentPageIndex)
 
-private fun scrollToNextCardFromSetToDefault(
+private fun shouldScrollToNextCardFromSetToDefault(
     pagesToDisplay: List<OnboardingPageUiData>,
     currentPageIndex: Int,
     isSetToDefault: Boolean,
@@ -282,24 +291,24 @@ private fun scrollToNextCardFromSetToDefault(
     return isSetToDefault && currentPageIsSetToDefaultPage
 }
 
+@VisibleForTesting
 @Composable
-@Suppress("LongParameterList")
-private fun OnboardingContent(
+internal fun OnboardingContent(
     pagesToDisplay: List<OnboardingPageUiData>,
     pagerState: PagerState,
-    onMakeFirefoxDefaultClick: () -> Unit,
-    onMakeFirefoxDefaultSkipClick: () -> Unit,
-    onSignInButtonClick: () -> Unit,
-    onSignInSkipClick: () -> Unit,
-    termsOfServiceEventHandler: OnboardingTermsOfServiceEventHandler,
-    onAgreeAndConfirmTermsOfService: () -> Unit,
-    onMarketingOptInToggle: (optIn: Boolean) -> Unit,
-    onMarketingDataLearnMoreClick: () -> Unit,
-    onMarketingDataContinueClick: (allowMarketingDataCollection: Boolean) -> Unit,
-    onMarketingDataSkipClick: () -> Unit,
+    onAction: (OnboardingAction) -> Unit,
 ) {
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val layout = getOnboardingLayout(this)
+
+        val pageStates = pagesToDisplay.map { pageUiData ->
+            mapToOnboardingPageState(
+                onboardingPageUiData = pageUiData,
+                isSmallDevice = layout.isSmall,
+                onAction = onAction,
+            )
+        }
+
         OnboardingBackground(
             isVisible =
                 !isNonLargeScreenLandscape(
@@ -313,7 +322,15 @@ private fun OnboardingContent(
             verticalArrangement = Arrangement.Center,
             modifier = Modifier.systemBarsPadding(),
         ) {
-            Spacer(Modifier.weight(1f)).takeIf { !layout.isSmall }
+            FlexibleSpacer(isVisible = !layout.isSmall)
+
+            if (pageStates.any { it.onSkipClick != null }) {
+                OnboardingSkipButton(
+                    onClick = pageStates.getOrNull(pagerState.currentPage)?.onSkipClick,
+                    isSmallDevice = layout.isSmall,
+                    modifier = Modifier.align(Alignment.End).padding(layout.contentPadding),
+                )
+            }
 
             HorizontalPager(
                 state = pagerState,
@@ -326,38 +343,26 @@ private fun OnboardingContent(
                 pageSize = PageSize.Fill,
                 beyondViewportPageCount = 2,
                 pageSpacing = pageSpacing(layout.isLarge, layout.isSmall, layout.pagePeekWidth),
-                key = { pagesToDisplay[it].type },
+                key = { index -> pagesToDisplay.getOrNull(index)?.type ?: index },
                 overscrollEffect = null,
             ) { pageIndex ->
-                val pageUiState = pagesToDisplay[pageIndex]
-                val onboardingPageState =
-                    mapToOnboardingPageState(
-                        onboardingPageUiData = pageUiState,
-                        onMakeFirefoxDefaultClick = onMakeFirefoxDefaultClick,
-                        onMakeFirefoxDefaultSkipClick = onMakeFirefoxDefaultSkipClick,
-                        onSignInButtonClick = onSignInButtonClick,
-                        onSignInSkipClick = onSignInSkipClick,
-                        onTermsOfServiceButtonClick = onAgreeAndConfirmTermsOfService,
-                        isSmallDevice = layout.isSmall,
-                    )
-
+                val pageUiData = pagesToDisplay.getOrNull(pageIndex) ?: return@HorizontalPager
+                val pageState = pageStates.getOrNull(pageIndex) ?: return@HorizontalPager
                 OnboardingPageForType(
-                    type = pageUiState.type,
-                    state = onboardingPageState,
-                    termsOfServiceEventHandler = termsOfServiceEventHandler,
-                    onMarketingDataLearnMoreClick = onMarketingDataLearnMoreClick,
-                    onMarketingOptInToggle = onMarketingOptInToggle,
-                    onMarketingDataContinueClick = onMarketingDataContinueClick,
-                    onMarketingDataSkipClick = onMarketingDataSkipClick,
+                    type = pageUiData.type,
+                    state = pageState,
+                    onAction = onAction,
                 )
             }
 
-            Spacer(Modifier.weight(1f)).takeIf { !layout.isSmall }
+            FlexibleSpacer(isVisible = !layout.isSmall)
 
             if (!layout.isSmall) {
                 PagerIndicator(
                     pagerState = pagerState,
-                    modifier = Modifier.align(Alignment.CenterHorizontally).padding(bottom = 16.dp),
+                    modifier =
+                        Modifier.align(Alignment.CenterHorizontally)
+                            .padding(bottom = FirefoxTheme.layout.space.static200),
                     activeColor = MaterialTheme.colorScheme.primary,
                     inactiveColor = MaterialTheme.colorScheme.outlineVariant,
                     leaveTrail = false,
@@ -368,12 +373,19 @@ private fun OnboardingContent(
 }
 
 @Composable
+private fun ColumnScope.FlexibleSpacer(isVisible: Boolean) {
+    if (isVisible) {
+        Spacer(Modifier.weight(1f))
+    }
+}
+
+@Composable
 private fun OnboardingBackground(isVisible: Boolean, isSolidBackground: Boolean) {
     if (!isVisible) return
 
     val backgroundModifier =
         if (isSolidBackground) {
-            Modifier.background(color = MaterialTheme.colorScheme.surface)
+            Modifier.background(color = MaterialTheme.colorScheme.surfaceBright)
         } else {
             Modifier.paint(
                 painter = painterResource(R.drawable.nova_onboarding_background),
@@ -384,184 +396,56 @@ private fun OnboardingBackground(isVisible: Boolean, isSolidBackground: Boolean)
     Box(modifier = Modifier.fillMaxSize().then(backgroundModifier))
 }
 
+/**
+ * Skip button shown above the onboarding card for pages that define a skip action.
+ *
+ * @param onClick Invoked when the button is clicked.
+ * @param isSmallDevice Whether the card fills the screen, in which case the button has no bottom padding.
+ * @param modifier The [Modifier] to be applied to the button.
+ */
+@Composable
+private fun OnboardingSkipButton(
+    onClick: (() -> Unit)?,
+    isSmallDevice: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    val isVisible = onClick != null
+    val alpha by
+        animateFloatAsState(
+            targetValue = if (isVisible) 1f else 0f,
+            label = "SkipButtonAlpha",
+        )
+    val bottomPadding = if (isSmallDevice) 0.dp else FirefoxTheme.layout.space.static200
+
+    TextButton(
+        text = stringResource(R.string.nova_onboarding_skip_button),
+        onClick = { onClick?.invoke() },
+        modifier =
+            modifier
+                .padding(bottom = bottomPadding)
+                .graphicsLayer { this.alpha = alpha }
+                .then(if (isVisible) Modifier else Modifier.clearAndSetSemantics {}),
+        enabled = isVisible,
+    )
+}
+
 @Composable
 private fun OnboardingPageForType(
     type: OnboardingPageUiData.Type,
     state: OnboardingPageState,
-    termsOfServiceEventHandler: OnboardingTermsOfServiceEventHandler,
-    onMarketingDataLearnMoreClick: () -> Unit,
-    onMarketingOptInToggle: (optIn: Boolean) -> Unit,
-    onMarketingDataContinueClick: (allowMarketingDataCollection: Boolean) -> Unit,
-    onMarketingDataSkipClick: () -> Unit,
+    onAction: (OnboardingAction) -> Unit,
 ) {
     when (type) {
         OnboardingPageUiData.Type.DEFAULT_BROWSER,
+        OnboardingPageUiData.Type.SYNC_PAIRING,
         OnboardingPageUiData.Type.SYNC_SIGN_IN -> OnboardingPage(state)
 
-        OnboardingPageUiData.Type.MARKETING_DATA ->
-            MarketingDataOnboardingPage(
-                state = state,
-                onMarketingDataLearnMoreClick = onMarketingDataLearnMoreClick,
-                onMarketingOptInToggle = onMarketingOptInToggle,
-                onMarketingDataContinueClick = onMarketingDataContinueClick,
-                onMarketingDataSkipClick = onMarketingDataSkipClick,
-            )
+        OnboardingPageUiData.Type.MARKETING_DATA -> MarketingDataOnboardingPage(state = state, onAction = onAction)
 
         OnboardingPageUiData.Type.TERMS_OF_SERVICE ->
-            TermsOfServiceOnboardingPage(
-                state,
-                termsOfServiceEventHandler,
-            )
+            TermsOfServiceOnboardingPage(pageState = state, onAction = onAction)
     }
 }
-
-@Composable
-private fun getOnboardingLayout(scope: BoxWithConstraintsScope): OnboardingLayout {
-    val context = LocalContext.current
-    val config = LocalConfiguration.current
-    val isSmall = scope.maxHeight <= SMALL_SCREEN_MAX_HEIGHT
-    val isLarge = context.isLargeScreenSize()
-    val isLandscape = config.orientation == Configuration.ORIENTATION_LANDSCAPE
-
-    val pagerWidth =
-        pageContentWidth(
-            scope = scope,
-            isLandscape = isLandscape,
-            isSmallScreen = isSmall,
-            isLargeScreen = isLarge,
-        )
-    val pagerHeight =
-        pageContentHeight(
-            scope = scope,
-            isLargeScreen = isLarge,
-            isSmallScreen = isSmall,
-            isLandscape = isLandscape,
-        )
-
-    // Ensure the adjacent card always peeks by 12dp. Since pageSpacing shares the same space, the
-    // configured peek must be at least 24dp to leave a 12dp reveal after 12dp page spacing.
-    val peek = ((scope.maxWidth - pagerWidth) / 2).coerceAtLeast(FirefoxTheme.layout.size.static300)
-
-    val padding =
-        when {
-            isSmall && !isLandscape -> PaddingValues(0.dp)
-            !isLarge && isLandscape -> PaddingValues(0.dp)
-            else -> PaddingValues(horizontal = peek)
-        }
-
-    return OnboardingLayout(
-        pagerHeight = pagerHeight,
-        contentPadding = padding,
-        pagePeekWidth = peek,
-        isSmall = isSmall,
-        isLarge = isLarge,
-        isLandscape = isLandscape,
-    )
-}
-
-private object PageContentLayout {
-    val MIN_HEIGHT_DP = 650.dp
-    val MIN_WIDTH_DP = 360.dp
-    val MIN_HEIGHT_SMALL_SCREEN_DP = 430.dp
-    val MIN_WIDTH_SMALL_SCREEN_DP = 300.dp
-    val MIN_HEIGHT_TABLET_DP = 620.dp
-    val MIN_WIDTH_TABLET_DP = 440.dp
-    const val HEIGHT_RATIO = 0.6f
-    const val WIDTH_RATIO = 0.85f
-    const val TABLET_WIDTH_RATIO = 0.35f
-    const val TABLET_HEIGHT_RATIO = 0.50f
-    const val HEIGHT_RATIO_LANDSCAPE_NON_LARGE_SCREEN = 1f
-    const val WIDTH_RATIO_LANDSCAPE_NON_LARGE_SCREEN = 1f
-    const val HEIGHT_RATIO_SMALL_SCREEN = 0.9f
-    const val WIDTH_RATIO_SMALL_SCREEN = 0.9f
-}
-
-private fun pageContentHeight(
-    scope: BoxWithConstraintsScope,
-    isLargeScreen: Boolean,
-    isSmallScreen: Boolean,
-    isLandscape: Boolean,
-): Dp {
-    val minHeight = minHeight(isLargeScreen, isSmallScreen)
-    val heightRatio = heightRatio(isLargeScreen, isSmallScreen, isLandscape)
-
-    return scope.maxHeight.times(heightRatio).coerceAtLeast(minHeight)
-}
-
-private fun minHeight(
-    isLargeScreen: Boolean,
-    isSmallScreen: Boolean,
-): Dp =
-    when {
-        isLargeScreen -> PageContentLayout.MIN_HEIGHT_TABLET_DP
-        isSmallScreen -> PageContentLayout.MIN_HEIGHT_SMALL_SCREEN_DP
-        else -> PageContentLayout.MIN_HEIGHT_DP
-    }
-
-private fun heightRatio(
-    isLargeScreen: Boolean,
-    isSmallScreen: Boolean,
-    isLandscape: Boolean,
-): Float =
-    when {
-        isLargeScreen -> PageContentLayout.TABLET_HEIGHT_RATIO
-        isSmallScreen -> PageContentLayout.HEIGHT_RATIO_SMALL_SCREEN
-        !isLargeScreen && isLandscape -> PageContentLayout.HEIGHT_RATIO_LANDSCAPE_NON_LARGE_SCREEN
-        else -> PageContentLayout.HEIGHT_RATIO
-    }
-
-private fun pageContentWidth(
-    scope: BoxWithConstraintsScope,
-    isLargeScreen: Boolean,
-    isSmallScreen: Boolean,
-    isLandscape: Boolean,
-): Dp {
-    val minWidth = minWidth(isLargeScreen, isSmallScreen)
-    val widthRatio = widthRatio(isLargeScreen, isSmallScreen, isLandscape)
-
-    return scope.maxWidth.times(widthRatio).coerceAtLeast(minWidth)
-}
-
-private fun widthRatio(
-    isLargeScreen: Boolean,
-    isSmallScreen: Boolean,
-    isLandscape: Boolean,
-): Float =
-    when {
-        isLargeScreen -> PageContentLayout.TABLET_WIDTH_RATIO
-        isSmallScreen -> PageContentLayout.WIDTH_RATIO_SMALL_SCREEN
-        !isLargeScreen && isLandscape -> PageContentLayout.WIDTH_RATIO_LANDSCAPE_NON_LARGE_SCREEN
-        else -> PageContentLayout.WIDTH_RATIO
-    }
-
-private fun minWidth(
-    isLargeScreen: Boolean,
-    isSmallScreen: Boolean,
-): Dp =
-    when {
-        isLargeScreen -> PageContentLayout.MIN_WIDTH_TABLET_DP
-        isSmallScreen -> PageContentLayout.MIN_WIDTH_SMALL_SCREEN_DP
-        else -> PageContentLayout.MIN_WIDTH_DP
-    }
-
-private fun isNonLargeScreenLandscape(isLargeScreen: Boolean, isLandscape: Boolean) = (isLandscape && !isLargeScreen)
-
-@Composable
-private fun pageSpacing(isLargeScreen: Boolean, isSmallScreen: Boolean, pagePeekWidth: Dp) =
-    when {
-        isLargeScreen -> pagePeekWidth
-        isSmallScreen -> 0.dp
-        else -> FirefoxTheme.layout.size.static150
-    }
-
-private data class OnboardingLayout(
-    val pagerHeight: Dp,
-    val contentPadding: PaddingValues,
-    val pagePeekWidth: Dp,
-    val isSmall: Boolean,
-    val isLarge: Boolean,
-    val isLandscape: Boolean,
-)
 
 // *** Code below used for previews only *** //
 
@@ -576,16 +460,29 @@ private fun OnboardingScreenPreview() {
                 rememberPagerState(initialPage = 0) {
                     pageCount
                 },
-            onMakeFirefoxDefaultClick = {},
-            onMakeFirefoxDefaultSkipClick = {},
-            onSignInButtonClick = {},
-            onSignInSkipClick = {},
-            onAgreeAndConfirmTermsOfService = {},
-            termsOfServiceEventHandler = object : OnboardingTermsOfServiceEventHandler {},
-            onMarketingDataLearnMoreClick = {},
-            onMarketingOptInToggle = {},
-            onMarketingDataContinueClick = {},
-            onMarketingDataSkipClick = {},
+            onAction = {},
+        )
+    }
+}
+
+@FlexibleWindowLightDarkPreview
+@Composable
+private fun OnboardingScreenPairingPreview() {
+    val syncPairingPageUiData =
+        OnboardingPageUiData(
+            type = OnboardingPageUiData.Type.SYNC_PAIRING,
+            imageRes = R.drawable.nova_onboarding_sync_qr,
+            title = stringResource(R.string.nova_onboarding_sync_pairing_title),
+            description = stringResource(R.string.nova_onboarding_sync_pairing_body),
+            primaryButtonLabel = stringResource(R.string.nova_onboarding_sync_pairing_scan_button),
+            secondaryButtonLabel = stringResource(R.string.nova_onboarding_sync_pairing_email_button),
+        )
+
+    FirefoxTheme {
+        OnboardingContent(
+            pagesToDisplay = listOf(syncPairingPageUiData),
+            pagerState = rememberPagerState(initialPage = 0) { 1 },
+            onAction = {},
         )
     }
 }

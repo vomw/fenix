@@ -104,6 +104,9 @@ class LensCameraFragment(private val now: () -> Long = DefaultDateTimeProvider()
 
     @VisibleForTesting internal val qrInFlight = AtomicBoolean(false)
 
+    private val isQrOnly: Boolean
+        get() = arguments?.getBoolean(ARG_QR_ONLY, false) == true
+
     @VisibleForTesting internal var qrResultSent = false
 
     @VisibleForTesting
@@ -179,8 +182,12 @@ class LensCameraFragment(private val now: () -> Long = DefaultDateTimeProvider()
 
     @VisibleForTesting
     internal fun restoreFromState(savedInstanceState: Bundle?) {
-        val modeName = savedInstanceState?.getString(STATE_CAMERA_MODE) ?: arguments?.getString(ARG_INITIAL_MODE)
-        CameraMode.fromNameOrNull(modeName)?.let { cameraMode.value = it }
+        if (isQrOnly) {
+            cameraMode.value = CameraMode.QR
+        } else {
+            val modeName = savedInstanceState?.getString(STATE_CAMERA_MODE) ?: arguments?.getString(ARG_INITIAL_MODE)
+            CameraMode.fromNameOrNull(modeName)?.let { cameraMode.value = it }
+        }
         savedInstanceState?.let { state ->
             qrResultSent = state.getBoolean(STATE_QR_RESULT_SENT, false)
         }
@@ -201,6 +208,7 @@ class LensCameraFragment(private val now: () -> Long = DefaultDateTimeProvider()
                         showError = showCameraError.value,
                         mode = mode,
                         previewAspectRatio = previewAspectRatio.value,
+                        showModeToggle = !isQrOnly,
                     ),
                 onModeChange = ::handleModeChanged,
                 onClose = { handleResult(null) },
@@ -378,12 +386,31 @@ class LensCameraFragment(private val now: () -> Long = DefaultDateTimeProvider()
     @VisibleForTesting
     internal fun createCameraPreviewSession() {
         val texture = textureView?.surfaceTexture
-        val size = previewSize ?: return
-        texture?.setDefaultBufferSize(size.width, size.height)
 
-        val previewSurface = Surface(texture).also { surface = it }
-        val imageSurface = imageReader?.surface ?: return
-        val qrSurface = qrImageReader?.surface ?: return
+        val size =
+            previewSize
+                ?: run {
+                    closeCameraResources()
+                    return
+                }
+        val imageSurface = imageReader?.surface
+        val qrSurface = qrImageReader?.surface
+        val surfacesMissing = imageSurface == null || qrSurface == null
+        if (texture == null || texture.isReleased || surfacesMissing) {
+            closeCameraResources()
+            return
+        }
+
+        val previewSurface =
+            try {
+                // We configure the size of default buffer to be the size of camera preview we want.
+                texture.setDefaultBufferSize(size.width, size.height)
+                createPreviewSurface(texture).also { surface = it }
+            } catch (e: IllegalArgumentException) {
+                logger.error("Failed to create the preview surface", e)
+                closeCameraResources()
+                return
+            }
 
         handleCaptureException("Failed to create camera preview session") {
             cameraDevice?.let { camera ->
@@ -403,6 +430,8 @@ class LensCameraFragment(private val now: () -> Long = DefaultDateTimeProvider()
             }
         }
     }
+
+    @VisibleForTesting internal fun createPreviewSurface(texture: SurfaceTexture): Surface = Surface(texture)
 
     /** Shows the camera error state. The repeating request never starts, so the preview stays black. */
     @VisibleForTesting
@@ -494,12 +523,12 @@ class LensCameraFragment(private val now: () -> Long = DefaultDateTimeProvider()
             cameraOpenCloseLock.acquire()
         } catch (e: InterruptedException) {
             Thread.currentThread().interrupt()
-            session.close()
+            closeUnusedSession(session)
             return
         }
         try {
             if (cameraDevice == null) {
-                session.close()
+                closeUnusedSession(session)
                 return
             }
             captureSession = session
@@ -516,6 +545,18 @@ class LensCameraFragment(private val now: () -> Long = DefaultDateTimeProvider()
             } catch (e: IllegalArgumentException) {
                 logger.error("Failed to request capture", e)
             }
+        }
+    }
+
+    /**
+     * Closes a session that arrived after [stopServices] began tearing down. The session itself is closed even if
+     * camera2 can no longer deliver onClosed to the shut-down executor.
+     */
+    private fun closeUnusedSession(session: CameraCaptureSession) {
+        try {
+            session.close()
+        } catch (e: RejectedExecutionException) {
+            logger.error("backgroundExecutor terminated", e)
         }
     }
 
@@ -610,7 +651,7 @@ class LensCameraFragment(private val now: () -> Long = DefaultDateTimeProvider()
 
     @VisibleForTesting
     internal fun handleModeChanged(newMode: CameraMode) {
-        if (cameraMode.value == newMode) return
+        if (cameraMode.value == newMode || (isQrOnly && newMode != CameraMode.QR)) return
         cameraMode.value = newMode
         if (newMode == CameraMode.QR) {
             qrAnalyzer.reset()
@@ -715,22 +756,42 @@ class LensCameraFragment(private val now: () -> Long = DefaultDateTimeProvider()
     private fun closeCamera() {
         try {
             cameraOpenCloseLock.acquire()
-            captureSession?.close()
-            captureSession = null
-            cameraDevice?.close()
-            cameraDevice = null
-            imageReader?.close()
-            imageReader = null
-            qrImageReader?.close()
-            qrImageReader = null
-            surface?.release()
-            surface = null
         } catch (e: InterruptedException) {
             throw IllegalStateException("Interrupted while trying to lock camera closing.", e)
-        } catch (e: RejectedExecutionException) {
-            logger.error("backgroundExecutor terminated", e)
+        }
+        try {
+            closeCameraResources()
         } finally {
             cameraOpenCloseLock.release()
+        }
+    }
+
+    // The bail-outs close from the camera thread without cameraOpenCloseLock. Taking it there would
+    // block them behind a main-thread closeCamera().
+    private fun closeCameraResources() {
+        captureSession?.let {
+            captureSession = null
+            try {
+                it.close()
+            } catch (e: RejectedExecutionException) {
+                logger.error("backgroundExecutor terminated", e)
+            }
+        }
+        cameraDevice?.let {
+            cameraDevice = null
+            it.close()
+        }
+        imageReader?.let {
+            imageReader = null
+            it.close()
+        }
+        qrImageReader?.let {
+            qrImageReader = null
+            it.close()
+        }
+        surface?.let {
+            surface = null
+            it.release()
         }
     }
 
@@ -818,6 +879,9 @@ class LensCameraFragment(private val now: () -> Long = DefaultDateTimeProvider()
 
         /** Fragment argument naming the [CameraMode] to open in when there is no saved state. */
         const val ARG_INITIAL_MODE = "lens_camera_initial_mode"
+
+        /** Fragment argument locking the camera to [CameraMode.QR] and hiding the mode toggle, for QR-only scans. */
+        const val ARG_QR_ONLY = "lens_camera_qr_only"
 
         /** Fragment result key emitted whenever the user switches [CameraMode], carrying [RESULT_CAMERA_MODE]. */
         const val MODE_CHANGED_REQUEST_KEY = "lens_camera_mode_changed_key"

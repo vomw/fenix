@@ -22,10 +22,12 @@ object DownloadsSelectors : SelectorContainer {
         EMPTY_DOWNLOADS,
         DOWNLOAD_DIALOG,
         DOWNLOAD_COMPLETE_SNACKBAR,
+        DOWNLOAD_FAILED_SNACKBAR,
         DOWNLOAD_IN_PROGRESS_SNACKBAR,
         DOWNLOAD_LINKS,
         DOWNLOADS_LIST,
         DELETE_DOWNLOADED_ITEM_DIALOG,
+        SEARCH_DOWNLOADS_SEARCH_BAR,
     }
 
     val DOWNLOADS_TOOLBAR_TITLE =
@@ -104,6 +106,25 @@ object DownloadsSelectors : SelectorContainer {
             groups = setOf(Group.DOWNLOAD_COMPLETE_SNACKBAR),
         )
 
+    // The "Download failed" status the snackbar shows when a download attempt fails (e.g. the network
+    // dropped mid-transfer). It carries the same action-button tag as the complete snackbar, but its
+    // action reads "Details" and opens the downloads list rather than the file.
+    val DOWNLOAD_FAILED_SNACKBAR =
+        Selector(
+            strategy = SelectorStrategy.COMPOSE_BY_TEXT,
+            value = getStringResource(R.string.download_item_status_failed),
+            description = "Download failed snackbar status text",
+            groups = setOf(Group.DOWNLOAD_FAILED_SNACKBAR),
+        )
+
+    val DOWNLOAD_FAILED_SNACKBAR_DETAILS_BUTTON =
+        Selector(
+            strategy = SelectorStrategy.COMPOSE_BY_TEXT,
+            value = getStringResource(R.string.download_failed_snackbar_action_details),
+            description = "Download failed snackbar 'Details' button",
+            groups = setOf(Group.DOWNLOAD_FAILED_SNACKBAR),
+        )
+
     // Shown after starting a large download that keeps transferring, instead of the completion
     // snackbar. Used to confirm the download started and, once gone, that it stopped covering the page.
     val DOWNLOAD_IN_PROGRESS_SNACKBAR =
@@ -162,6 +183,36 @@ object DownloadsSelectors : SelectorContainer {
             strategy = SelectorStrategy.COMPOSE_BY_TAG,
             value = "${DownloadsListTestTag.DOWNLOADS_LIST_ITEM}.$fileName",
             description = "Downloads list row: $fileName",
+            groups = setOf(Group.DOWNLOADS_LIST),
+        )
+
+    // The "Download failed" status rendered as the list row's description (tinted error) beneath the file name,
+    // which is how the Downloads list shows a failed download — the same string as the failed snackbar, but here
+    // it is a persistent row rather than a transient snackbar.
+    val DOWNLOAD_FAILED_LIST_STATUS =
+        Selector(
+            strategy = SelectorStrategy.COMPOSE_BY_TEXT,
+            value = getStringResource(R.string.download_item_status_failed),
+            description = "Download failed status in the downloads list",
+            groups = setOf(Group.DOWNLOADS_LIST),
+        )
+
+    // A failed or downloading list row's trailing action. FileListItem exposes these only by content description
+    // (no testTag), so match that, as legacy DownloadRobot did. Retry restarts a failed download; its presence as
+    // Pause afterwards is how the test confirms the retry resumed the transfer.
+    val DOWNLOAD_LIST_ITEM_RETRY_BUTTON =
+        Selector(
+            strategy = SelectorStrategy.COMPOSE_BY_CONTENT_DESCRIPTION,
+            value = getStringResource(R.string.download_retry_action),
+            description = "Downloads list row 'Retry' button",
+            groups = setOf(Group.DOWNLOADS_LIST),
+        )
+
+    val DOWNLOAD_LIST_ITEM_PAUSE_BUTTON =
+        Selector(
+            strategy = SelectorStrategy.COMPOSE_BY_CONTENT_DESCRIPTION,
+            value = getStringResource(R.string.download_pause_action),
+            description = "Downloads list row 'Pause' button",
             groups = setOf(Group.DOWNLOADS_LIST),
         )
 
@@ -275,5 +326,50 @@ object DownloadsSelectors : SelectorContainer {
             value = getStringResource(R.string.download_delete_dialog_confirm),
             description = "Delete file dialog confirm button",
             groups = setOf(Group.DELETE_DOWNLOADED_ITEM_DIALOG),
+        )
+
+    val TODAY_DOWNLOAD_HEADER =
+        Selector(
+            strategy = SelectorStrategy.COMPOSE_BY_TEXT,
+            value = getStringResource(R.string.download_time_period_today),
+            description = "Today download header",
+        )
+
+    val SEARCH_DOWNLOADS_BUTTON =
+        Selector(
+            strategy = SelectorStrategy.COMPOSE_BY_CONTENT_DESCRIPTION,
+            value = getStringResource(R.string.download_search_placeholder),
+            description = "Search downloads button",
+        )
+
+    val SEARCH_DOWNLOADS_TEXT_FIELD =
+        Selector(
+            strategy = SelectorStrategy.COMPOSE_BY_TAG,
+            value = DownloadsListTestTag.SEARCH_FIELD,
+            description = "Search downloads text field",
+            groups = setOf(Group.SEARCH_DOWNLOADS_SEARCH_BAR),
+        )
+
+    val SEARCH_DOWNLOADS_PLACEHOLDER =
+        Selector(
+            strategy = SelectorStrategy.COMPOSE_BY_TEXT,
+            value = getStringResource(R.string.download_search_placeholder),
+            description = "Search downloads placeholder",
+            groups = setOf(Group.SEARCH_DOWNLOADS_SEARCH_BAR),
+        )
+
+    val BACK_AND_SEARCH_BUTTON =
+        Selector(
+            strategy = SelectorStrategy.COMPOSE_BY_CONTENT_DESCRIPTION,
+            value = getStringResource(R.string.download_close_search_description),
+            description = "Back and close search button",
+            groups = setOf(Group.SEARCH_DOWNLOADS_SEARCH_BAR),
+        )
+
+    val CLEAR_SEARCH_BUTTON =
+        Selector(
+            strategy = SelectorStrategy.COMPOSE_BY_CONTENT_DESCRIPTION,
+            value = getStringResource(R.string.download_clear_search_description),
+            description = "Clear search button",
         )
 }

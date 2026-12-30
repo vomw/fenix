@@ -14,13 +14,13 @@ import android.widget.FrameLayout
 import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.VisibleForTesting
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.material3.ColorScheme
@@ -39,6 +39,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
@@ -60,12 +63,11 @@ import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers.IO
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
-import mozilla.components.browser.state.state.TabSessionState
 import mozilla.components.browser.state.store.BrowserStore
+import mozilla.components.compose.base.modifier.safeImePadding
 import mozilla.components.compose.base.modifier.thenConditional
 import mozilla.components.compose.base.snackbar.Snackbar
 import mozilla.components.compose.base.snackbar.displaySnackbar
-import mozilla.components.compose.browser.toolbar.store.BrowserToolbarState
 import mozilla.components.compose.browser.toolbar.store.BrowserToolbarStore
 import mozilla.components.concept.engine.utils.ABOUT_HOME_URL
 import mozilla.components.concept.sync.AccountObserver
@@ -89,13 +91,10 @@ import mozilla.components.support.utils.ext.navigateToDefaultBrowserAppsSettings
 import mozilla.telemetry.glean.private.NoExtras
 import org.mozilla.fenix.BrowserDirection
 import org.mozilla.fenix.GleanMetrics.HomeScreen
-import org.mozilla.fenix.GleanMetrics.Vpn
 import org.mozilla.fenix.HomeActivity
 import org.mozilla.fenix.NavGraphDirections
 import org.mozilla.fenix.OnLongPressedListener
 import org.mozilla.fenix.R
-import org.mozilla.fenix.biometricauthentication.AuthenticationStatus
-import org.mozilla.fenix.biometricauthentication.BiometricAuthenticationManager
 import org.mozilla.fenix.browser.BrowserFragmentDirections
 import org.mozilla.fenix.browser.SwipeGestureLayout
 import org.mozilla.fenix.browser.TabPreview
@@ -103,25 +102,21 @@ import org.mozilla.fenix.browser.browsingmode.BrowsingMode
 import org.mozilla.fenix.browser.tabstrip.TabStrip
 import org.mozilla.fenix.browser.tabstrip.TabStripColors
 import org.mozilla.fenix.browser.tabstrip.ext.handleTabStripLastTabClosed
-import org.mozilla.fenix.components.Components
 import org.mozilla.fenix.components.HomepageThumbnailIntegration
 import org.mozilla.fenix.components.LensFeature
 import org.mozilla.fenix.components.QrScanFenixFeature
-import org.mozilla.fenix.components.TabCollectionStorage
 import org.mozilla.fenix.components.VoiceSearchFeature
 import org.mozilla.fenix.components.accounts.FenixFxAEntryPoint
 import org.mozilla.fenix.components.appstate.AppAction
 import org.mozilla.fenix.components.appstate.AppAction.ContentRecommendationsAction
-import org.mozilla.fenix.components.appstate.AppAction.MessagingAction
-import org.mozilla.fenix.components.appstate.AppAction.MessagingAction.MicrosurveyAction
 import org.mozilla.fenix.components.appstate.AppAction.ReviewPromptAction.CheckIfEligibleForReviewPrompt
 import org.mozilla.fenix.components.appstate.AppState
 import org.mozilla.fenix.components.components
+import org.mozilla.fenix.components.metrics.MetricsUtils.TabGroupAccessPoint
 import org.mozilla.fenix.components.metrics.installSourcePackage
 import org.mozilla.fenix.components.toolbar.ToolbarPosition
 import org.mozilla.fenix.components.toolbar.TopDividerColumn
 import org.mozilla.fenix.compose.snackbar.SnackbarState
-import org.mozilla.fenix.compose.verticalFadingEdges
 import org.mozilla.fenix.ext.application
 import org.mozilla.fenix.ext.components
 import org.mozilla.fenix.ext.hideToolbar
@@ -136,7 +131,6 @@ import org.mozilla.fenix.home.collections.migration.CollectionsMigrationCardMidd
 import org.mozilla.fenix.home.collections.migration.CollectionsMigrationCardState
 import org.mozilla.fenix.home.collections.migration.CollectionsMigrationCardStore
 import org.mozilla.fenix.home.ext.showWallpaperOnboardingDialog
-import org.mozilla.fenix.home.logo.LogoController
 import org.mozilla.fenix.home.logo.TrackingProtectionController
 import org.mozilla.fenix.home.pocket.controller.DefaultPocketStoriesController
 import org.mozilla.fenix.home.privatebrowsing.controller.DefaultPrivateBrowsingController
@@ -151,15 +145,20 @@ import org.mozilla.fenix.home.sessioncontrol.DefaultSessionControlController
 import org.mozilla.fenix.home.sessioncontrol.SessionControlController
 import org.mozilla.fenix.home.sessioncontrol.SessionControlControllerCallback
 import org.mozilla.fenix.home.sessioncontrol.SessionControlInteractor
+import org.mozilla.fenix.home.sports.SportsWidgetBinding
+import org.mozilla.fenix.home.sports.SportsWidgetController
+import org.mozilla.fenix.home.sports.createSportsWidgetShareThumbnail
 import org.mozilla.fenix.home.store.HomeToolbarStoreBuilder
 import org.mozilla.fenix.home.store.HomepageState
 import org.mozilla.fenix.home.termsofuse.DefaultPrivacyNoticeBannerController
+import org.mozilla.fenix.home.toolbar.CollapsingTopBarState
 import org.mozilla.fenix.home.toolbar.DefaultToolbarController
 import org.mozilla.fenix.home.toolbar.FenixHomeToolbar
 import org.mozilla.fenix.home.toolbar.HomeNavigationBar
 import org.mozilla.fenix.home.toolbar.HomeToolbarComposable
 import org.mozilla.fenix.home.toolbar.HomeToolbarComposable.Companion.DirectToSearchConfig
 import org.mozilla.fenix.home.toolbar.WallpaperToolbarScrim
+import org.mozilla.fenix.home.toolbar.collapsingTopBar
 import org.mozilla.fenix.home.toolbar.homepageToolbarColors
 import org.mozilla.fenix.home.topsites.DefaultTopSitesView
 import org.mozilla.fenix.home.topsites.TopSitesBinding
@@ -168,14 +167,20 @@ import org.mozilla.fenix.home.topsites.controller.TopSitesSource
 import org.mozilla.fenix.home.topsites.getTopSitesConfig
 import org.mozilla.fenix.home.ui.HomeSwipeIntegration
 import org.mozilla.fenix.home.ui.Homepage
+import org.mozilla.fenix.home.ui.MiddleSearchPinState
 import org.mozilla.fenix.home.ui.WallpaperBackground
+import org.mozilla.fenix.home.ui.rememberMiddleSearchPinState
+import org.mozilla.fenix.ipprotection.recordProxyUnavailable
 import org.mozilla.fenix.ipprotection.store.Surface as IPProtectionSurface
 import org.mozilla.fenix.ipprotection.ui.IPProtectionBottomSheetFragment
 import org.mozilla.fenix.messaging.DefaultMessageController
 import org.mozilla.fenix.messaging.FenixMessageSurfaceId
+import org.mozilla.fenix.messaging.FenixMessageSurfaces
 import org.mozilla.fenix.messaging.MessagingFeature
+import org.mozilla.fenix.messaging.MicrosurveyMessageController
 import org.mozilla.fenix.microsurvey.ui.MicrosurveyRequestPrompt
 import org.mozilla.fenix.microsurvey.ui.ext.MicrosurveyUIData
+import org.mozilla.fenix.microsurvey.ui.ext.toMicrosurveyUIData
 import org.mozilla.fenix.nimbus.FxNimbus
 import org.mozilla.fenix.onboarding.OnboardingFragmentDirections
 import org.mozilla.fenix.onboarding.OnboardingReason
@@ -191,9 +196,14 @@ import org.mozilla.fenix.search.awesomebar.AwesomeBarComposable
 import org.mozilla.fenix.snackbar.FenixSnackbarDelegate
 import org.mozilla.fenix.snackbar.SnackbarBinding
 import org.mozilla.fenix.tabgroups.TabGroupsStrip
+import org.mozilla.fenix.tabgroups.navigateToExpandedTabGroup
+import org.mozilla.fenix.tabgroups.screenBoundsOrNull
+import org.mozilla.fenix.tabgroups.strip.TabGroupsStripScrollViewModel
+import org.mozilla.fenix.tabgroups.strip.observeSelectedTabForNavigation
 import org.mozilla.fenix.tabgroups.strip.redux.TabGroupsStripAction
 import org.mozilla.fenix.tabgroups.strip.redux.TabGroupsStripMiddleware
 import org.mozilla.fenix.tabgroups.strip.redux.TabGroupsStripStore
+import org.mozilla.fenix.tabgroups.strip.redux.TabGroupsStripTelemetryMiddleware
 import org.mozilla.fenix.tabstray.redux.state.Page
 import org.mozilla.fenix.tabstray.ui.AccessPoint
 import org.mozilla.fenix.termsofuse.store.DefaultPrivacyNoticeBannerRepository
@@ -208,7 +218,7 @@ import org.mozilla.fenix.trackingprotection.TrackersBlockedFeature
 import org.mozilla.fenix.utils.Settings
 import org.mozilla.fenix.utils.allowUndo
 import org.mozilla.fenix.utils.getUndoDelay
-import org.mozilla.fenix.utils.showAddSearchWidgetPromptIfSupported
+import org.mozilla.fenix.utils.maybeShowAddSearchWidgetPrompt
 import org.mozilla.fenix.wallpapers.LocalWallpaperState
 import org.mozilla.fenix.wallpapers.Wallpaper
 
@@ -221,6 +231,8 @@ class HomeFragment : Fragment(), UserInteractionHandler, OnLongPressedListener {
 
     private val homeViewModel: HomeScreenViewModel by activityViewModels()
 
+    private val tabGroupsStripScrollViewModel: TabGroupsStripScrollViewModel by activityViewModels()
+
     private val snackbarHostState = SnackbarHostState()
 
     @VisibleForTesting internal var homeNavigationBar: HomeNavigationBar? = null
@@ -229,20 +241,6 @@ class HomeFragment : Fragment(), UserInteractionHandler, OnLongPressedListener {
 
     private val browsingModeManager
         get() = (activity as HomeActivity).browsingModeManager
-
-    private val collectionStorageObserver =
-        object : TabCollectionStorage.Observer {
-            override fun onTabsAdded(tabCollection: TabCollection, sessions: List<TabSessionState>) {
-                if (sessions.size == 1) {
-                    showComposeSnackbar(
-                        SnackbarState(
-                            message = requireContext().getString(R.string.create_collection_tab_saved_2),
-                            duration = SnackbarState.Duration.Preset.Long,
-                        )
-                    )
-                }
-            }
-        }
 
     private val store: BrowserStore
         get() = requireComponents.core.store
@@ -253,14 +251,24 @@ class HomeFragment : Fragment(), UserInteractionHandler, OnLongPressedListener {
 
     private val dateTimeProvider: DateTimeProvider by lazy { DefaultDateTimeProvider() }
 
+    private val microsurveyMessageController by lazy {
+        MicrosurveyMessageController(appStore = requireComponents.appStore)
+    }
+
     private val tabGroupsStripStore by lazy {
         TabGroupsStripStore(
             middleware =
                 listOf(
                     TabGroupsStripMiddleware(
                         tabDataCoordinator = requireComponents.tabDataCoordinator,
+                        isHomepageAsNewTabEnabled = { context?.components?.settings?.enableHomepageAsNewTab ?: false },
+                        expandGroup = { navigateToExpandedTabGroup(it, TabGroupAccessPoint.GROUP_STRIP) },
                         scope = lifecycleScope,
-                    )
+                    ),
+                    TabGroupsStripTelemetryMiddleware(
+                        accessPoint = TabGroupAccessPoint.GROUP_STRIP,
+                        isHomepageAsNewTabEnabled = { context?.components?.settings?.enableHomepageAsNewTab ?: false },
+                    ),
                 )
         )
     }
@@ -274,6 +282,7 @@ class HomeFragment : Fragment(), UserInteractionHandler, OnLongPressedListener {
     private var homepageComposeView: ComposeView? = null
     private var toolbarBoundsInRoot: Rect? = null
     private var navbarBoundsInRoot: Rect? = null
+    private var tabGroupsStripCoordinates: LayoutCoordinates? = null
 
     private val sessionControlController: SessionControlController
         get() = _sessionControlController!!
@@ -307,7 +316,6 @@ class HomeFragment : Fragment(), UserInteractionHandler, OnLongPressedListener {
     private val ipProtectionWarningBinding = ViewBoundFeatureWrapper<IPProtectionWarningBinding>()
     private val continuousOnboardingFeature = ViewBoundFeatureWrapper<ContinuousOnboardingFeature>()
 
-    private val homepageEdgeToEdgeFeature = ViewBoundFeatureWrapper<HomepageEdgeToEdgeFeature>()
     private var qrScanFenixFeature: ViewBoundFeatureWrapper<QrScanFenixFeature>? = ViewBoundFeatureWrapper()
     private val qrScanLauncher: ActivityResultLauncher<Intent> =
         registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
@@ -333,6 +341,8 @@ class HomeFragment : Fragment(), UserInteractionHandler, OnLongPressedListener {
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { isGranted ->
             lensFeature?.get()?.onCameraPermissionResult(isGranted)
         }
+
+    private val sportsWidgetBinding: ViewBoundFeatureWrapper<SportsWidgetBinding> = ViewBoundFeatureWrapper()
 
     private val destinationChangedListener = NavController.OnDestinationChangedListener { _, destination, _ ->
         if (destination.id != R.id.homeFragment) {
@@ -384,6 +394,7 @@ class HomeFragment : Fragment(), UserInteractionHandler, OnLongPressedListener {
         bundleArgs = args.toBundle()
         if (savedInstanceState != null) {
             bundleArgs.putBoolean(FOCUS_ON_ADDRESS_BAR, false)
+            bundleArgs.remove(SESSION_TO_START_SEARCH_FOR)
         }
         bundleArgs.getString(SESSION_TO_DELETE)?.let {
             homeViewModel.sessionToDelete = it
@@ -436,54 +447,36 @@ class HomeFragment : Fragment(), UserInteractionHandler, OnLongPressedListener {
     ): SwipeGestureLayout {
         val fill = ViewGroup.LayoutParams.MATCH_PARENT
         val matchParent = { FrameLayout.LayoutParams(fill, fill) }
+        val tabPreview =
+            TabPreview(context).apply {
+                visibility = View.GONE
+                isClickable = false
+                isFocusable = false
+            }
+        homeTabPreview = tabPreview
         return SwipeGestureLayout(context).apply {
             layoutParams = ViewGroup.LayoutParams(fill, fill)
             addView(composeView, matchParent())
-            addView(
-                TabPreview(context)
-                    .apply {
-                        visibility = View.GONE
-                        isClickable = false
-                        isFocusable = false
-                        ViewCompat.setOnApplyWindowInsetsListener(this) { v, insets ->
-                            val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
-                            v.updatePadding(
-                                left = bars.left,
-                                top = bars.top,
-                                right = bars.right,
-                                bottom = bars.bottom,
-                            )
-                            insets
-                        }
-                    }
-                    .also { homeTabPreview = it },
-                matchParent(),
-            )
+            addView(tabPreview, matchParent())
+            ViewCompat.setOnApplyWindowInsetsListener(this) { _, insets ->
+                val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
+                tabPreview.updatePadding(
+                    left = bars.left,
+                    top = bars.top,
+                    right = bars.right,
+                    bottom = bars.bottom,
+                )
+                insets
+            }
         }
     }
 
     private fun buildToolbar(activity: HomeActivity, view: View): FenixHomeToolbar {
         val toolbarStore by buildToolbarStore(activity)
 
-        if (homepageEdgeToEdgeFeature.get() == null) {
-            homepageEdgeToEdgeFeature.set(
-                feature =
-                    HomepageEdgeToEdgeFeature(
-                        appStore = requireComponents.appStore,
-                        activity = activity,
-                        settings = activity.components.settings,
-                        browsingModeManager = browsingModeManager,
-                        toolbarStore = toolbarStore,
-                    ),
-                owner = viewLifecycleOwner,
-                view = view,
-            )
-        }
-
         homeNavigationBar =
             HomeNavigationBar(
                 toolbarStore = toolbarStore,
-                appStore = activity.components.appStore,
                 browsingModeManager = activity.browsingModeManager,
                 settings = activity.components.settings,
                 hideWhenKeyboardShown = true,
@@ -502,11 +495,11 @@ class HomeFragment : Fragment(), UserInteractionHandler, OnLongPressedListener {
                     startSearch =
                         bundleArgs.getBoolean(FOCUS_ON_ADDRESS_BAR) || FxNimbus.features.oneClickSearch.value().enabled,
                     startVoiceSearch = bundleArgs.getBoolean(START_VOICE_SEARCH),
-                    sessionId = args.sessionToStartSearchFor,
+                    sessionId = bundleArgs.getString(SESSION_TO_START_SEARCH_FOR),
                     source = args.searchAccessPoint,
                 ),
             coroutineScope = view.toScope(),
-            tabStripContent = { TabStrip(toolbarStore) },
+            tabStripContent = { TabStrip() },
             searchSuggestionsContent = { modifier ->
                 (awesomeBarComposable ?: initializeAwesomeBarComposable(toolbarStore, modifier))?.SearchSuggestions()
             },
@@ -529,7 +522,7 @@ class HomeFragment : Fragment(), UserInteractionHandler, OnLongPressedListener {
             val messagingFeature =
                 MessagingFeature(
                     appStore = requireComponents.appStore,
-                    surface = FenixMessageSurfaceId.HOMESCREEN,
+                    surfaces = listOf(FenixMessageSurfaceId.HOMESCREEN),
                 )
             messagingFeatureHomescreen.set(
                 feature = messagingFeature,
@@ -549,7 +542,7 @@ class HomeFragment : Fragment(), UserInteractionHandler, OnLongPressedListener {
             val messagingFeature =
                 MessagingFeature(
                     appStore = requireComponents.appStore,
-                    surface = FenixMessageSurfaceId.MICROSURVEY,
+                    surfaces = listOf(FenixMessageSurfaceId.MICROSURVEY),
                 )
             messagingFeatureMicrosurvey.set(
                 feature = messagingFeature,
@@ -574,7 +567,7 @@ class HomeFragment : Fragment(), UserInteractionHandler, OnLongPressedListener {
                 .navigate(NavGraphDirections.actionGlobalUnlockPrivateTabsFragment(NavigationOrigin.HOME_PAGE))
         }
 
-        toolbarView.build(requireComponents.settings.isHomepageMiddleSearchEnabled)
+        toolbarView.build()
 
         requireComponents.appStore.state.wasLastTabClosedPrivate?.also {
             showUndoSnackbar(requireContext().tabClosedUndoMessage(it))
@@ -599,9 +592,16 @@ class HomeFragment : Fragment(), UserInteractionHandler, OnLongPressedListener {
         initSnackbarBinding(view = view)
         initIpProtectionBindings(view = view)
         initContinuousOnboardingFeature()
+        initSportsWidgetBinding(view = view)
 
         if (requireComponents.settings.shouldShowTabGroupsStrip) {
             tabGroupsStripStore.dispatch(TabGroupsStripAction.InitializeDataObservation)
+            observeSelectedTabForNavigation(
+                fragment = this,
+                store = requireComponents.core.store,
+                currentDestinationId = R.id.homeFragment,
+                directions = HomeFragmentDirections.actionGlobalBrowser(null),
+            )
         }
 
         privacyNoticeBannerStore =
@@ -664,6 +664,7 @@ class HomeFragment : Fragment(), UserInteractionHandler, OnLongPressedListener {
                 navController = findNavController(),
                 navBarLayoutRect = { navbarBoundsInRoot.toScreenRect(contentLayout) },
                 toolbarLayoutRect = { toolbarBoundsInRoot.toScreenRect(contentLayout) },
+                excludedLayoutRect = { tabGroupsStripCoordinates?.screenBoundsOrNull() },
                 tabPreview = tabPreview,
             )
             .initializeSwipeUI()
@@ -705,61 +706,87 @@ class HomeFragment : Fragment(), UserInteractionHandler, OnLongPressedListener {
                 val isToolbarAtTop = settings.toolbarPosition == ToolbarPosition.TOP
                 val captureToolbarBounds = remember { isToolbarSwipeToSwitchTabsEnabled() }
 
+                val microsurveyMessage = appState.value.messaging.messageToShow(FenixMessageSurfaces.MICROSURVEY)
+                val microsurveyUIData = remember(microsurveyMessage?.id) { microsurveyMessage?.toMicrosurveyUIData() }
+
                 val microsurveyVisible =
-                    settings.microsurveyFeatureEnabled &&
-                        !appState.value.mode.isPrivate &&
-                        appState.value.microsurvey.current != null
+                    settings.microsurveyFeatureEnabled && !appState.value.mode.isPrivate && microsurveyMessage != null
 
                 val isPrivateMode = appState.value.mode.isPrivate
                 val currentWallpaper = appState.value.wallpaperState.currentWallpaper
-                val universalEdgeToEdge = settings.enableUniversalEdgeToEdgeWallpapers
                 val showToolbarScrim = shouldShowToolbarScrim(appState.value)
                 var topBarHeight by remember { mutableIntStateOf(0) }
                 var bottomBarHeight by remember { mutableIntStateOf(0) }
                 val fadeContentEdges = isOverUniversalEdgeToEdgeWallpaper(appState.value)
+                val searchBackgroundColor = toolbarView.searchBackgroundColor()
+                val middleSearchPinState = rememberMiddleSearchPinState()
+                val collapsingTopBarState =
+                    remember(middleSearchPinState) {
+                        CollapsingTopBarState(
+                            distanceBeforeCollapse = {
+                                middleSearchPinState.distance?.toFloat() ?: Float.POSITIVE_INFINITY
+                            },
+                            remainingScroll = {
+                                with(middleSearchPinState.scrollState) { (maxValue - value).toFloat() }
+                            },
+                        )
+                    }
+                val isTopBarCollapsible =
+                    settings.isHomepageMiddleSearchEnabled && !appState.value.searchState.isSearchActive
 
-                LaunchedEffect(currentWallpaper.name, isPrivateMode, universalEdgeToEdge) {
-                    if (universalEdgeToEdge) {
-                        applyWallpaperSystemBarsTheme(activity as HomeActivity, settings, isPrivateMode)
+                LaunchedEffect(isTopBarCollapsible) {
+                    collapsingTopBarState.isEnabled = isTopBarCollapsible
+                    if (!isTopBarCollapsible) {
+                        collapsingTopBarState.expand()
                     }
                 }
 
+                LaunchedEffect(currentWallpaper.name, isPrivateMode, searchBackgroundColor) {
+                    applyWallpaperSystemBarsTheme(
+                        activity = activity as HomeActivity,
+                        settings = settings,
+                        isPrivateMode = isPrivateMode,
+                        searchBackgroundColor = searchBackgroundColor,
+                    )
+                }
+
                 CompositionLocalProvider(LocalWallpaperState provides appState.value.wallpaperState) {
-                    Box(
-                        modifier =
-                            Modifier.fillMaxSize().thenConditional(
-                                // Without the universal treatment the wallpaper is inset by the system
-                                // bars; with it, the wallpaper stays edge-to-edge and only the Scaffold
-                                // content is inset (below).
-                                Modifier.systemBarsPadding().displayCutoutPadding()
-                            ) {
-                                !universalEdgeToEdge
-                            }
-                    ) {
+                    // The wallpaper stays edge-to-edge and only the Scaffold content is inset (below).
+                    Box(modifier = Modifier.fillMaxSize()) {
                         if (!isPrivateMode) {
                             WallpaperBackground(currentWallpaper)
                         }
 
+                        if (searchBackgroundColor != null && searchBackgroundColor.alpha > 0f) {
+                            // The search screen is laid out inside the system bars and display cutout, which can be
+                            // on any edge, so cover the whole wallpaper with its background.
+                            Box(modifier = Modifier.fillMaxSize().background(searchBackgroundColor))
+                        }
+
                         if (showToolbarScrim) {
                             WallpaperToolbarScrim(
-                                topContentHeight = topBarHeight,
-                                bottomContentHeight = bottomBarHeight,
+                                topContentHeight = { topBarHeight },
+                                bottomContentHeight = { bottomBarHeight },
                             )
                         }
 
                         Scaffold(
                             modifier =
                                 Modifier.fillMaxSize()
-                                    .thenConditional(Modifier.systemBarsPadding().displayCutoutPadding()) {
-                                        universalEdgeToEdge
-                                    }
-                                    .imePadding(),
+                                    .systemBarsPadding()
+                                    .displayCutoutPadding()
+                                    .safeImePadding()
+                                    .nestedScroll(collapsingTopBarState.nestedScrollConnection),
                             topBar = {
                                 HomeTopBar(
                                     settings = settings,
                                     isToolbarAtTop = isToolbarAtTop,
                                     captureToolbarBounds = captureToolbarBounds,
-                                    modifier = Modifier.onSizeChanged { topBarHeight = it.height },
+                                    modifier =
+                                        Modifier.onSizeChanged { topBarHeight = it.height }
+                                            .thenConditional(Modifier.collapsingTopBar(collapsingTopBarState)) {
+                                                settings.isHomepageMiddleSearchEnabled
+                                            },
                                 )
                             },
                             bottomBar = {
@@ -777,11 +804,13 @@ class HomeFragment : Fragment(), UserInteractionHandler, OnLongPressedListener {
                                 appState = appState.value,
                                 privacyNoticeBannerState = privacyNoticeBannerState.value,
                                 collectionsMigrationCardState = collectionsMigrationCardState.value,
+                                middleSearchPinState = middleSearchPinState,
                                 settings = settings,
                                 innerPadding = innerPadding,
                                 fadeContentEdges = fadeContentEdges,
                                 microsurveyVisible = microsurveyVisible,
-                                microsurvey = appState.value.microsurvey.current,
+                                microsurvey = microsurveyUIData,
+                                microsurveyMessageController = microsurveyMessageController,
                             )
                         }
                     }
@@ -846,11 +875,7 @@ class HomeFragment : Fragment(), UserInteractionHandler, OnLongPressedListener {
         captureToolbarBounds: Boolean,
         modifier: Modifier = Modifier,
     ) {
-        val bottomChromeColors =
-            homepageToolbarColors(
-                isPrivateMode = isPrivateMode,
-                shouldUseEdgeToEdgeColors = isEdgeToEdgeBackgroundEnabled(),
-            )
+        val bottomChromeColors = homepageToolbarColors(isPrivateMode = isPrivateMode, shouldUseEdgeToEdgeColors = true)
         Box(modifier = modifier) {
             if (isToolbarAtTop) {
                 HomeNavigationBottomBar(settings, captureToolbarBounds, bottomChromeColors)
@@ -867,9 +892,11 @@ class HomeFragment : Fragment(), UserInteractionHandler, OnLongPressedListener {
         captureToolbarBounds: Boolean,
         colors: ColorScheme,
     ) {
+        val isSearchActive = requireComponents.appStore.observeAsComposableState { it.searchState.isSearchActive }.value
         ToolbarSlot(captureToolbarBounds, { navbarBoundsInRoot = it }) {
             TopDividerColumn(
-                showDivider = settings.shouldShowTabStripAtBottom || settings.shouldShowTabGroupsStrip,
+                showDivider =
+                    (settings.shouldShowTabStripAtBottom && !isSearchActive) || settings.shouldShowTabGroupsStrip,
                 modifier = Modifier.fillMaxWidth(),
                 dividerColor = colors.outlineVariant,
             ) {
@@ -877,7 +904,13 @@ class HomeFragment : Fragment(), UserInteractionHandler, OnLongPressedListener {
                     TabStrip()
                 }
                 if (settings.shouldShowTabGroupsStrip) {
-                    TabGroupsStrip(store = tabGroupsStripStore, containerColor = colors.surface)
+                    TabGroupsStrip(
+                        store = tabGroupsStripStore,
+                        listState = tabGroupsStripScrollViewModel.listState,
+                        showAddButton = settings.enableHomepageAsNewTab,
+                        containerColor = colors.surface,
+                        onLayoutCoordinatesChanged = { tabGroupsStripCoordinates = it },
+                    )
                 }
                 homeNavigationBar?.Content()
             }
@@ -898,7 +931,13 @@ class HomeFragment : Fragment(), UserInteractionHandler, OnLongPressedListener {
                 dividerColor = colors.outlineVariant,
             ) {
                 if (settings.shouldShowTabGroupsStrip) {
-                    TabGroupsStrip(store = tabGroupsStripStore, containerColor = colors.surface)
+                    TabGroupsStrip(
+                        store = tabGroupsStripStore,
+                        listState = tabGroupsStripScrollViewModel.listState,
+                        showAddButton = settings.enableHomepageAsNewTab,
+                        containerColor = colors.surface,
+                        onLayoutCoordinatesChanged = { tabGroupsStripCoordinates = it },
+                    )
                 }
                 toolbarView.Content()
             }
@@ -936,22 +975,31 @@ class HomeFragment : Fragment(), UserInteractionHandler, OnLongPressedListener {
     /**
      * Matches the status bar and navigation bar icon appearance to the current wallpaper's text color so they stay
      * legible over the edge-to-edge wallpaper. Falls back to the theme's system bar appearance when there is no
-     * wallpaper text color or while in private browsing mode.
+     * wallpaper text color or while in private browsing mode. While searching, the system bar icons instead contrast
+     * with [searchBackgroundColor], unless it is transparent and the wallpaper shows through.
      */
     private fun applyWallpaperSystemBarsTheme(
         activity: HomeActivity,
         settings: Settings,
         isPrivateMode: Boolean,
+        searchBackgroundColor: Color?,
     ) {
         val wallpaperTextColor = settings.currentWallpaperTextColor
+        val windowInsetsController = activity.window.createWindowInsetsController()
         if (isPrivateMode || wallpaperTextColor == 0L) {
             activity.themeManager.applyStatusBarTheme(activity)
         } else {
             val isLightAppearance = isDark(wallpaperTextColor.toInt())
-            activity.window.createWindowInsetsController().apply {
+            windowInsetsController.apply {
                 isAppearanceLightStatusBars = isLightAppearance
                 isAppearanceLightNavigationBars = isLightAppearance
             }
+        }
+
+        if (searchBackgroundColor != null && searchBackgroundColor.alpha > 0f) {
+            val isLightAppearance = !isDark(searchBackgroundColor.toArgb())
+            windowInsetsController.isAppearanceLightStatusBars = isLightAppearance
+            windowInsetsController.isAppearanceLightNavigationBars = isLightAppearance
         }
     }
 
@@ -961,11 +1009,13 @@ class HomeFragment : Fragment(), UserInteractionHandler, OnLongPressedListener {
         appState: AppState,
         privacyNoticeBannerState: PrivacyNoticeBannerState,
         collectionsMigrationCardState: CollectionsMigrationCardState,
+        middleSearchPinState: MiddleSearchPinState,
         settings: Settings,
         innerPadding: PaddingValues,
         fadeContentEdges: Boolean,
         microsurveyVisible: Boolean,
         microsurvey: MicrosurveyUIData?,
+        microsurveyMessageController: MicrosurveyMessageController,
     ) {
         Box(
             modifier =
@@ -1000,18 +1050,14 @@ class HomeFragment : Fragment(), UserInteractionHandler, OnLongPressedListener {
                 onTopSitesItemBound = {
                     StartupTimeline.onTopSitesItemBound(activity = (requireActivity() as HomeActivity))
                 },
-                onMiddleSearchBarVisibilityChanged = { isVisible ->
-                    toolbarView.updateAddressBarVisibility(!isVisible)
-                },
-                modifier =
-                    Modifier.thenConditional(Modifier.verticalFadingEdges(HOMEPAGE_EDGE_FADE_LENGTH)) {
-                        fadeContentEdges
-                    },
+                middleSearchPinState = middleSearchPinState,
+                contentFadeLength = HOMEPAGE_EDGE_FADE_LENGTH.takeIf { fadeContentEdges },
             )
 
             if (microsurveyVisible) {
                 MicrosurveyPrompt(
                     microsurvey = microsurvey,
+                    microsurveyMessageController = microsurveyMessageController,
                     modifier = Modifier.align(Alignment.BottomCenter),
                 )
             }
@@ -1028,11 +1074,15 @@ class HomeFragment : Fragment(), UserInteractionHandler, OnLongPressedListener {
     @Composable
     private fun MicrosurveyPrompt(
         microsurvey: MicrosurveyUIData?,
+        microsurveyMessageController: MicrosurveyMessageController,
         modifier: Modifier = Modifier,
     ) {
         if (microsurvey == null) return
-        val appStore = requireComponents.appStore
         val navController = findNavController()
+
+        LaunchedEffect(microsurvey.id) {
+            microsurveyMessageController.onMessageDisplayed(microsurvey.id)
+        }
 
         Column(modifier = modifier) {
             HorizontalDivider()
@@ -1040,14 +1090,13 @@ class HomeFragment : Fragment(), UserInteractionHandler, OnLongPressedListener {
             MicrosurveyRequestPrompt(
                 microsurvey = microsurvey,
                 onStartSurveyClicked = {
-                    appStore.dispatch(MicrosurveyAction.Started(microsurvey.id))
                     navController.nav(
                         R.id.homeFragment,
                         HomeFragmentDirections.actionGlobalMicrosurveyDialog(microsurvey.id),
                     )
                 },
                 onCloseButtonClicked = {
-                    appStore.dispatch(MicrosurveyAction.Dismissed(microsurvey.id))
+                    microsurveyMessageController.onMicrosurveyDismissed(microsurvey.id)
                 },
             )
         }
@@ -1078,9 +1127,7 @@ class HomeFragment : Fragment(), UserInteractionHandler, OnLongPressedListener {
 
     /** Whether the homepage is drawn over a universal edge-to-edge wallpaper, outside private mode and search. */
     private fun isOverUniversalEdgeToEdgeWallpaper(appState: AppState): Boolean =
-        requireComponents.settings.enableUniversalEdgeToEdgeWallpapers &&
-            !appState.mode.isPrivate &&
-            !appState.searchState.isSearchActive
+        !appState.mode.isPrivate && !appState.searchState.isSearchActive
 
     /** Whether the gradient scrims are drawn behind the homepage toolbars over a universal edge-to-edge wallpaper. */
     private fun shouldShowToolbarScrim(appState: AppState): Boolean =
@@ -1088,12 +1135,14 @@ class HomeFragment : Fragment(), UserInteractionHandler, OnLongPressedListener {
             !Wallpaper.isLocalWallpaper(appState.wallpaperState.currentWallpaper.name)
 
     @Composable
-    private fun TabStrip(toolbarStore: BrowserToolbarStore? = null) {
+    private fun TabStrip() {
+        val isSearchActive = requireComponents.appStore.observeAsComposableState { it.searchState.isSearchActive }.value
+        if (isSearchActive) return
+
         // Tabs will not be shown as selected on the homepage when Homepage as a New Tab is not
         // enabled.
         val isSelectDisabled = !requireComponents.settings.enableHomepageAsNewTab
-        val toolbarState: BrowserToolbarState? = toolbarStore?.observeAsComposableState { it }?.value
-        // Tab strip doesn't show the gradient when displayed over edge to edge wallpaper.
+        // Tab strip doesn't show its background when displayed over edge to edge wallpaper.
         val isOverEdgeToEdgeWallpaper =
             requireComponents.appStore.observeAsComposableState { isOverUniversalEdgeToEdgeWallpaper(it) }.value
 
@@ -1101,13 +1150,7 @@ class HomeFragment : Fragment(), UserInteractionHandler, OnLongPressedListener {
             TabStrip(
                 isSelectDisabled = isSelectDisabled,
                 showTabCounterButton = false,
-                tabStripColors =
-                    TabStripColors.build(
-                        toolbarState = toolbarState,
-                        browsingModeManager = (requireActivity() as HomeActivity).browsingModeManager,
-                        settings = requireComponents.settings,
-                        isOverEdgeToEdgeWallpaper = isOverEdgeToEdgeWallpaper,
-                    ),
+                tabStripColors = TabStripColors.build(isOverEdgeToEdgeWallpaper = isOverEdgeToEdgeWallpaper),
                 hideWhenKeyboardShown = requireComponents.settings.shouldUseBottomTabStrip,
                 onAddTabClick = {
                     if (requireComponents.settings.enableHomepageAsNewTab) {
@@ -1184,6 +1227,7 @@ class HomeFragment : Fragment(), UserInteractionHandler, OnLongPressedListener {
         homeTabPreview = null
         toolbarBoundsInRoot = null
         navbarBoundsInRoot = null
+        tabGroupsStripCoordinates = null
 
         _sessionControlController?.unregisterCallback()
         _sessionControlController = null
@@ -1196,11 +1240,6 @@ class HomeFragment : Fragment(), UserInteractionHandler, OnLongPressedListener {
 
     override fun onStart() {
         super.onStart()
-
-        val settings = requireComponents.settings
-        if (settings.privateModeAndStoriesEntryPointEnabled) {
-            settings.incrementNewsButtonForegroundCount()
-        }
 
         findNavController().addOnDestinationChangedListener(destinationChangedListener)
 
@@ -1229,9 +1268,6 @@ class HomeFragment : Fragment(), UserInteractionHandler, OnLongPressedListener {
             )
         }
 
-        // We only want this observer live just before we navigate away to the collection creation screen
-        requireComponents.core.tabCollectionStorage.unregister(collectionStorageObserver)
-
         // Trigger review prompt logic and show the appropriate prompt variation if applicable
         requireComponents.appStore.dispatch(CheckIfEligibleForReviewPrompt)
 
@@ -1253,8 +1289,7 @@ class HomeFragment : Fragment(), UserInteractionHandler, OnLongPressedListener {
         lifecycleScope.launch(IO) {
             val settings = components.settings
 
-            val showStories =
-                settings.showPocketRecommendationsFeature || settings.privateModeAndStoriesEntryPointEnabled
+            val showStories = settings.showPocketRecommendationsFeature
 
             val showSponsoredStories = showStories && settings.showPocketSponsoredStories
 
@@ -1291,15 +1326,12 @@ class HomeFragment : Fragment(), UserInteractionHandler, OnLongPressedListener {
         // update it manually here.
         components.useCases.sessionUseCases.updateLastAccess()
 
-        evaluateMessagesForMicrosurvey(components)
-
-        BiometricAuthenticationManager.biometricAuthenticationNeededInfo.shouldShowAuthenticationPrompt = true
-        BiometricAuthenticationManager.biometricAuthenticationNeededInfo.authenticationStatus =
-            AuthenticationStatus.NOT_AUTHENTICATED
+        val appStore = components.appStore
+        appStore.dispatch(AppAction.SportsWidgetAction.HomepageForegroundChanged(isInForeground = true))
+        if (appStore.state.sportsWidgetState.isVisible) {
+            appStore.dispatch(AppAction.SportsWidgetAction.FetchMatches)
+        }
     }
-
-    private fun evaluateMessagesForMicrosurvey(components: Components) =
-        components.appStore.dispatch(MessagingAction.Evaluate(FenixMessageSurfaceId.MICROSURVEY))
 
     override fun onPause() {
         super.onPause()
@@ -1307,6 +1339,10 @@ class HomeFragment : Fragment(), UserInteractionHandler, OnLongPressedListener {
         // Counterpart to the update in onResume to keep the last access timestamp of the selected
         // tab up-to-date.
         requireComponents.useCases.sessionUseCases.updateLastAccess()
+
+        requireComponents.appStore.dispatch(
+            AppAction.SportsWidgetAction.HomepageForegroundChanged(isInForeground = false)
+        )
     }
 
     override fun onStop() {
@@ -1370,10 +1406,6 @@ class HomeFragment : Fragment(), UserInteractionHandler, OnLongPressedListener {
             }
     }
 
-    private fun registerCollectionStorageObserver() {
-        requireComponents.core.tabCollectionStorage.register(collectionStorageObserver, this)
-    }
-
     private fun openTabsTray() {
         findNavController()
             .nav(
@@ -1401,18 +1433,12 @@ class HomeFragment : Fragment(), UserInteractionHandler, OnLongPressedListener {
      *
      * This function should be called when the fragment's view is active (e.g., in response to a user interaction). It
      * launches a coroutine within the [viewLifecycleOwner]'s [androidx.lifecycle.LifecycleCoroutineScope] to display
-     * the widget prompt using [showAddSearchWidgetPromptIfSupported].
+     * the widget prompt using [maybeShowAddSearchWidgetPrompt].
      */
     private fun showAddSearchWidgetPrompt() {
         viewLifecycleOwner.lifecycleScope.launch {
-            showAddSearchWidgetPromptIfSupported(requireActivity())
+            maybeShowAddSearchWidgetPrompt(requireActivity())
         }
-    }
-
-    internal fun isEdgeToEdgeBackgroundEnabled(): Boolean {
-        val settings = requireComponents.settings
-        return settings.enableHomepageEdgeToEdgeBackgroundFeature &&
-            settings.currentWallpaperName == Wallpaper.EDGE_TO_EDGE
     }
 
     private fun initializeAwesomeBarComposable(
@@ -1428,9 +1454,8 @@ class HomeFragment : Fragment(), UserInteractionHandler, OnLongPressedListener {
                 browserStore = requireComponents.core.store,
                 toolbarStore = toolbarStore,
                 navController = findNavController(),
-                tabId = args.sessionToStartSearchFor,
+                tabId = bundleArgs.getString(SESSION_TO_START_SEARCH_FOR),
                 searchAccessPoint = args.searchAccessPoint,
-                isEdgeToEdgeBackgroundEnabled = isEdgeToEdgeBackgroundEnabled(),
             )
             .also {
                 awesomeBarComposable = it
@@ -1471,6 +1496,7 @@ class HomeFragment : Fragment(), UserInteractionHandler, OnLongPressedListener {
                     RecentTabsListFeature(
                         browserStore = requireComponents.core.store,
                         appStore = requireComponents.appStore,
+                        tabDataCoordinator = requireComponents.tabDataCoordinator,
                     ),
                 owner = viewLifecycleOwner,
                 view = view,
@@ -1586,6 +1612,7 @@ class HomeFragment : Fragment(), UserInteractionHandler, OnLongPressedListener {
                     navController = findNavController(),
                     tabsUseCases = requireComponents.useCases.tabsUseCases,
                     fenixBrowserUseCases = requireComponents.useCases.fenixBrowserUseCases,
+                    tabDataCoordinator = requireComponents.tabDataCoordinator,
                     settings = requireComponents.settings,
                     snackbarHostState = snackbarHostState,
                     viewLifecycleScope = viewLifecycleOwner.lifecycleScope,
@@ -1621,12 +1648,13 @@ class HomeFragment : Fragment(), UserInteractionHandler, OnLongPressedListener {
     }
 
     private fun initIpProtectionBindings(view: View) {
+        val ipProtectionStore = requireComponents.ipProtection.store
         ipProtectionWarningBinding.set(
             feature =
                 IPProtectionWarningBinding(
-                    store = requireComponents.ipProtection.store,
+                    store = ipProtectionStore,
                     proxyUnavailable = {
-                        Vpn.proxyUnavailable.record()
+                        ipProtectionStore.recordProxyUnavailable()
                         findNavController().navigate(HomeFragmentDirections.actionGlobalIpProtectionUnavailableDialog())
                     },
                 ),
@@ -1651,9 +1679,25 @@ class HomeFragment : Fragment(), UserInteractionHandler, OnLongPressedListener {
                             ),
                     )
             },
-            navigateToIpProtection = {
-                IPProtectionBottomSheetFragment.showPrompt(fragment = this, surface = IPProtectionSurface.HOMEPAGE)
+            navigateToIpProtection = { promptDetails ->
+                IPProtectionBottomSheetFragment.showPrompt(
+                    fragment = this,
+                    surface = IPProtectionSurface.HOMEPAGE,
+                    promptDetails = promptDetails,
+                )
             },
+        )
+    }
+
+    private fun initSportsWidgetBinding(view: View) {
+        sportsWidgetBinding.set(
+            feature =
+                SportsWidgetBinding(
+                    browserStore = requireComponents.core.store,
+                    appStore = requireComponents.appStore,
+                ),
+            owner = viewLifecycleOwner,
+            view = view,
         )
     }
 
@@ -1722,12 +1766,25 @@ class HomeFragment : Fragment(), UserInteractionHandler, OnLongPressedListener {
                     TrackingProtectionController(
                         navController = findNavController(),
                         currentSessionId = requireComponents.core.store.state.selectedTabId,
+                        settings = requireComponents.settings,
                     ),
-                logoController =
-                    LogoController(
-                        longFoxFeature = requireComponents.core.longFoxFeature,
-                        context = requireActivity(),
-                        longFoxEnabled = requireComponents.settings.longfoxEnabled,
+                sportsWidgetController =
+                    SportsWidgetController(
+                        appStore = requireComponents.appStore,
+                        navController = findNavController(),
+                        fenixBrowserUseCases = requireComponents.useCases.fenixBrowserUseCases,
+                        shareUseCases = requireComponents.useCases.shareUseCases,
+                        settings = requireComponents.settings,
+                        shareTitle =
+                            getString(
+                                R.string.wrex_widget_share_title,
+                                getString(R.string.firefox),
+                                getString(R.string.wrexham_afc_team_name),
+                            ),
+                        createShareThumbnail = {
+                            createSportsWidgetShareThumbnail(requireContext().applicationContext)
+                        },
+                        scope = viewLifecycleOwner.lifecycleScope,
                     ),
             )
     }
@@ -1787,10 +1844,6 @@ class HomeFragment : Fragment(), UserInteractionHandler, OnLongPressedListener {
                 .apply {
                     registerCallback(
                         object : SessionControlControllerCallback {
-                            override fun registerCollectionStorageObserver() {
-                                this@HomeFragment.registerCollectionStorageObserver()
-                            }
-
                             override fun removeCollection(tabCollection: TabCollection) {
                                 this@HomeFragment.removeCollection(tabCollection)
                             }
@@ -1835,6 +1888,7 @@ class HomeFragment : Fragment(), UserInteractionHandler, OnLongPressedListener {
         const val FOCUS_ON_ADDRESS_BAR = "focusOnAddressBar"
         const val START_VOICE_SEARCH = "startVoiceSearch"
         private const val SESSION_TO_DELETE = "sessionToDelete"
+        private const val SESSION_TO_START_SEARCH_FOR = "sessionToStartSearchFor"
 
         // Distance over which the homepage content fades out where it meets the toolbars.
         private val HOMEPAGE_EDGE_FADE_LENGTH = 24.dp

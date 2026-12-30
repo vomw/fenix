@@ -70,14 +70,26 @@ sealed class TrustPanelAction : Action {
     data class UpdateIPProtectionMenuState(val state: IPProtectionMenuState) : TrustPanelAction()
 
     /** [TrustPanelAction] dispatched when QWAC status is requested. */
-    data object RequestQWAC : TrustPanelAction()
+    data object RequestQwac : TrustPanelAction()
 
     /**
      * [TrustPanelAction] dispatched when QWAC status is determined.
      *
      * @property qwac The QWAC ([X509Certificate]) in use, or null if none.
+     * @property forCertificate The certificate of the web page when the QWAC status was requested.
      */
-    data class UpdateQWAC(val qwac: X509Certificate?) : TrustPanelAction()
+    data class UpdateQwac(val qwac: X509Certificate?, val forCertificate: X509Certificate?) : TrustPanelAction()
+
+    /**
+     * [TrustPanelAction] dispatched when the security info of the current web page changes.
+     *
+     * @property isSecured Whether the website connection is secured or not.
+     * @property certificate The certificate presented by the current web page, or null if none.
+     */
+    data class UpdateSecurityInfo(
+        val isSecured: Boolean,
+        val certificate: X509Certificate?,
+    ) : TrustPanelAction()
 
     /**
      * [TrustPanelAction] dispatched when a toggleable permission is toggled.
@@ -141,12 +153,18 @@ sealed class TrustPanelAction : Action {
         data object SecurityCertificate : Navigate()
 
         /** [Navigate] action dispatched when navigating to view the QWAC. */
-        data object QWAC : Navigate()
+        data object Qwac : Navigate()
 
         /** [Navigate] action dispatched when showing the protections dashboard. */
         data object TrackersProtectionDashboard : Navigate()
 
         /** [Navigate] action dispatched when navigating to the IP protection settings screen. */
         data object IPProtectionSettings : Navigate()
+
+        /**
+         * [Navigate] action dispatched when navigating to Delete browsing data setting with only cookies and site data
+         * selected.
+         */
+        data object ClearCookiesAndSiteData : Navigate()
     }
 }

@@ -15,6 +15,8 @@ import org.mozilla.fenix.nimbus.MarketingCardVariant
  * @property description Description of the page.
  * @property primaryButton [Action] for the primary button.
  * @property secondaryButton Optional [Action] for the secondary button.
+ * @property onSkipClick Optional callback invoked when the skip button above the card is clicked. When null, the skip
+ *   button is hidden.
  * @property termsOfService Optional term of service page data.
  * @property marketingData Optional marketing page data.
  * @property onRecordImpressionEvent Callback for recording impression event.
@@ -26,16 +28,24 @@ data class OnboardingPageState(
     val description: String,
     val primaryButton: Action,
     val secondaryButton: Action? = null,
+    val onSkipClick: (() -> Unit)? = null,
     val termsOfService: OnboardingTermsOfService? = null,
     val marketingData: OnboardingMarketingData? = null,
     val onRecordImpressionEvent: () -> Unit = {},
     val isSmallDevice: Boolean = false,
 )
 
-/** Model containing text and action for a button. */
+/**
+ * Model for an onboarding card button.
+ *
+ * @property text The button text.
+ * @property onClick The action to be performed when the button is clicked.
+ * @property leadingIconRes An optional drawable resource shown before the button text.
+ */
 data class Action(
     val text: String,
     val onClick: () -> Unit,
+    @param:DrawableRes val leadingIconRes: Int? = null,
 )
 
 /** Model containing data for the terms of service page during onboarding. */
@@ -61,19 +71,3 @@ data class OnboardingMarketingData(
     val bodyTwoText: String? = null,
     val bodyThreeText: String? = null,
 )
-
-/** Contains all the events which can happen in terms of service onboarding page. */
-interface OnboardingTermsOfServiceEventHandler {
-
-    /** Invoked when the terms of service link is clicked. */
-    fun onTermsOfServiceLinkClicked(url: String) = Unit
-
-    /** Invoked when the privacy notice link is clicked. */
-    fun onPrivacyNoticeLinkClicked(url: String) = Unit
-
-    /** Invoked when the manage privacy preferences link is clicked. */
-    fun onManagePrivacyPreferencesLinkClicked() = Unit
-
-    /** Invoked when the accept button is clicked. */
-    fun onAcceptTermsButtonClicked() = Unit
-}

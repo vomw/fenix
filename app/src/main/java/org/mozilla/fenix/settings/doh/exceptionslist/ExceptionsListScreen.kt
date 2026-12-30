@@ -20,15 +20,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.tooling.preview.PreviewParameter
-import androidx.compose.ui.unit.dp
 import mozilla.components.compose.base.annotation.FlexibleWindowPreview
 import mozilla.components.compose.base.button.DestructiveButton
+import mozilla.components.compose.base.list.FaviconListItem
+import mozilla.components.compose.base.list.IconListItem
 import mozilla.components.compose.base.theme.PreviewThemeProvider
 import mozilla.components.compose.base.theme.Theme
 import mozilla.components.ui.icons.R as iconsR
 import org.mozilla.fenix.R
-import org.mozilla.fenix.compose.list.FaviconListItem
-import org.mozilla.fenix.compose.list.IconListItem
 import org.mozilla.fenix.settings.doh.DohSettingsState
 import org.mozilla.fenix.settings.doh.ProtectionLevel
 import org.mozilla.fenix.theme.FirefoxTheme
@@ -50,7 +49,7 @@ internal fun ExceptionsListScreen(
 ) {
     Surface {
         Column(modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
-            Spacer(modifier = Modifier.height(8.dp))
+            Spacer(modifier = Modifier.height(FirefoxTheme.layout.space.static100))
 
             Text(
                 text =
@@ -58,12 +57,12 @@ internal fun ExceptionsListScreen(
                         R.string.preference_doh_exceptions_summary,
                         stringResource(id = R.string.app_name),
                     ),
-                modifier = Modifier.padding(horizontal = 16.dp),
+                modifier = Modifier.padding(horizontal = FirefoxTheme.layout.space.static200),
                 color = MaterialTheme.colorScheme.onSurface,
                 style = FirefoxTheme.typography.body1,
             )
 
-            Spacer(modifier = Modifier.height(16.dp))
+            Spacer(modifier = Modifier.height(FirefoxTheme.layout.space.static200))
 
             state.exceptionsList.forEach { exception ->
                 FaviconListItem(
@@ -86,8 +85,8 @@ internal fun ExceptionsListScreen(
                 modifier =
                     Modifier.fillMaxWidth()
                         .padding(
-                            vertical = 12.dp,
-                            horizontal = 16.dp,
+                            vertical = FirefoxTheme.layout.space.static150,
+                            horizontal = FirefoxTheme.layout.space.static200,
                         ),
                 onClick = onRemoveAllClicked,
             )

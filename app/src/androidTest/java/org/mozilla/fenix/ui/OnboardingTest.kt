@@ -6,10 +6,10 @@ package org.mozilla.fenix.ui
 
 import androidx.compose.ui.test.junit4.v2.AndroidComposeTestRule as AndroidComposeTestRuleV2
 import androidx.test.filters.SdkSuppress
-import org.junit.Ignore
 import org.junit.Rule
 import org.junit.Test
 import org.mozilla.fenix.customannotations.Converted
+import org.mozilla.fenix.customannotations.Critical
 import org.mozilla.fenix.customannotations.SmokeTest
 import org.mozilla.fenix.helpers.AppAndSystemHelper.openAppFromExternalLink
 import org.mozilla.fenix.helpers.AppAndSystemHelper.runWithLauncherIntent
@@ -38,56 +38,23 @@ class OnboardingTest {
 
     @get:Rule(order = 2) val memoryLeaksRule = DetectMemoryLeaksRule(composeTestRule = { composeTestRule })
 
-    // TestRail link: https://mozilla.testrail.io/index.php?/cases/view/3349493
+    // TestRail link: https://mozilla.testrail.io/index.php?/cases/view/3960907
     @Converted(
-        replacedBy = ["org.mozilla.fenix.ui.efficiency.tests.OnboardingTest#verifyTheTermsOfUseOnboardingCardTest"],
+        replacedBy =
+            ["org.mozilla.fenix.ui.efficiency.tests.OnboardingTest#verifyTheSetAsDefaultBrowserOnboardingCardTest"],
         bug = 2057054,
         since = "2026-07",
     )
     @SdkSuppress(minSdkVersion = 29)
-    @SmokeTest
+    @Critical
     @Test
-    fun verifyTheTermsOfUseOnboardingCardTest() {
+    fun verifyTheSetAsDefaultBrowserOnboardingCardTest() {
         runWithLauncherIntent(composeTestRule.activityRule) {
             homeScreen(composeTestRule) {
                 verifyTheTermsOfUseOnboardingCard()
                 clickTheOnboardingCardContinueButton()
                 clickTheSetAsDefaultBrowserDialogCancelButton()
                 verifyTheSetAsDefaultBrowserOnboardingCard()
-            }
-        }
-    }
-
-    // TestRail link: https://mozilla.testrail.io/index.php?/cases/view/3814795
-    @Ignore(
-        "Disabled temporarily,as the default prompt is being turned off for tests, for more info check: https://bugzilla.mozilla.org/show_bug.cgi?id=2051502"
-    )
-    @SdkSuppress(minSdkVersion = 29)
-    @SmokeTest
-    @Test
-    fun verifyTheSetAsDefaultBrowserOnboardingCardFunctionalityTest() {
-        runWithLauncherIntent(composeTestRule.activityRule) {
-            homeScreen(composeTestRule) {
-                verifyTheTermsOfUseOnboardingCard()
-                clickTheOnboardingCardContinueButton()
-                clickTheSetAsDefaultBrowserDialogCancelButton()
-                verifyTheSetAsDefaultBrowserOnboardingCard()
-            }
-        }
-    }
-
-    // TestRail link: https://mozilla.testrail.io/index.php?/cases/view/3349492
-    @SdkSuppress(minSdkVersion = 29)
-    @Test
-    fun verifyTheOnboardingCardOrderTest() {
-        runWithLauncherIntent(composeTestRule.activityRule) {
-            homeScreen(composeTestRule) {
-                verifyTheTermsOfUseOnboardingCard()
-                clickTheOnboardingCardContinueButton()
-
-                clickTheSetAsDefaultBrowserDialogCancelButton()
-                verifyTheSetAsDefaultBrowserOnboardingCard()
-                clickNotNowOnboardingCardButton()
             }
         }
     }
@@ -111,26 +78,6 @@ class OnboardingTest {
         }
     }
 
-    // TestRail link: https://mozilla.testrail.io/index.php?/cases/view/3349494
-    @SdkSuppress(minSdkVersion = 29)
-    @Test
-    fun verifyTheSetAsDefaultBrowserOnboardingCardTest() {
-        runWithLauncherIntent(composeTestRule.activityRule) {
-            homeScreen(composeTestRule) {
-                verifyTheTermsOfUseOnboardingCard()
-                clickTheOnboardingCardContinueButton()
-                clickTheSetAsDefaultBrowserDialogCancelButton()
-                verifyTheSetAsDefaultBrowserOnboardingCard()
-                closeApp(composeTestRule.activityRule)
-                restartApp(composeTestRule.activityRule)
-                verifyTheTermsOfUseOnboardingCard()
-                clickTheOnboardingCardContinueButton()
-                clickTheSetAsDefaultBrowserDialogCancelButton()
-                verifyTheSetAsDefaultBrowserOnboardingCard()
-            }
-        }
-    }
-
     @SdkSuppress(minSdkVersion = 29)
     @Test
     fun verifyAnExternalLinkOpenedDuringOnboardingIsOpenedAfterOnboardingTest() {
@@ -150,11 +97,11 @@ class OnboardingTest {
         }
     }
 
-    // TestRail link: https://mozilla.testrail.io/index.php?/cases/view/3911762
+    // TestRail link: https://mozilla.testrail.io/index.php?/cases/view/4703970
     @SdkSuppress(minSdkVersion = 29)
     @SmokeTest
     @Test
-    fun verifyEdgeToEdgeWallpaperAfterOnboardingTest() {
+    fun verifyGradientWallpaperAfterOnboardingTest() {
         runWithLauncherIntent(composeTestRule.activityRule) {
             homeScreen(composeTestRule) {
                 clickTheOnboardingCardContinueButton()
@@ -163,7 +110,7 @@ class OnboardingTest {
                 clickContinueIfMarketingCardShown()
             }
             homeScreen(composeTestRule) {
-                verifyEdgeToEdgeWallpaperApplied(composeTestRule)
+                verifyGradientWallpaperApplied(composeTestRule)
             }
         }
     }

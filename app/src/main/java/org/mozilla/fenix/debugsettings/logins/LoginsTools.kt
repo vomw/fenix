@@ -26,7 +26,6 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.tooling.preview.PreviewParameter
-import androidx.compose.ui.unit.dp
 import java.util.UUID
 import kotlinx.coroutines.launch
 import mozilla.components.browser.state.selector.findTab
@@ -34,6 +33,7 @@ import mozilla.components.browser.state.state.BrowserState
 import mozilla.components.browser.state.state.createTab
 import mozilla.components.browser.state.store.BrowserStore
 import mozilla.components.compose.base.button.FilledButton
+import mozilla.components.compose.base.list.TextListItem
 import mozilla.components.compose.base.theme.PreviewThemeProvider
 import mozilla.components.compose.base.theme.Theme
 import mozilla.components.concept.storage.Login
@@ -43,7 +43,6 @@ import mozilla.components.lib.state.ext.observeAsComposableState
 import mozilla.components.support.ktx.kotlin.tryGetHostFromUrl
 import mozilla.components.ui.icons.R as iconsR
 import org.mozilla.fenix.R
-import org.mozilla.fenix.compose.list.TextListItem
 import org.mozilla.fenix.debugsettings.ui.DebugDrawer
 import org.mozilla.fenix.theme.FirefoxTheme
 
@@ -94,11 +93,9 @@ fun LoginsTools(
             },
             onDeleteLogin = { entry ->
                 scope.launch {
-                    loginsStorage.delete(entry.guid).also { isSuccess ->
-                        if (isSuccess) {
-                            existingLogins -= entry
-                        }
-                    }
+                    loginsStorage.delete(entry.guid)
+                    // may or may not have been deleted (eg, not on exception etc), so always rebuild.
+                    origin?.let { existingLogins = loginsStorage.getByBaseDomain(it) }
                 }
             },
         )
@@ -112,7 +109,7 @@ private fun LoginsContent(
     onAddFakeLogin: () -> Unit,
     onDeleteLogin: (Login) -> Unit,
 ) {
-    Column(modifier = Modifier.padding(16.dp)) {
+    Column(modifier = Modifier.padding(FirefoxTheme.layout.space.static200)) {
         Text(
             text = stringResource(R.string.debug_drawer_logins_title),
             style = FirefoxTheme.typography.headline5,
@@ -127,7 +124,7 @@ private fun LoginsContent(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
 
-        Spacer(modifier = Modifier.height(16.dp))
+        Spacer(modifier = Modifier.height(FirefoxTheme.layout.space.static200))
 
         FilledButton(
             text = stringResource(R.string.debug_drawer_logins_add_login_button),
@@ -157,7 +154,9 @@ internal class FakeLoginsStorage : LoginsStorage {
 
     override suspend fun wipeLocal() = Unit
 
-    override suspend fun delete(guid: String): Boolean = loginsByGuid.remove(guid) != null
+    override suspend fun delete(guid: String) {
+        loginsByGuid.remove(guid)
+    }
 
     override suspend fun get(guid: String): Login? = null
 

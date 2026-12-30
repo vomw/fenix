@@ -7,11 +7,9 @@ package org.mozilla.fenix.onboarding.view
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.LocalOverscrollFactory
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -42,8 +40,10 @@ import androidx.compose.ui.unit.dp
 import mozilla.components.compose.base.LinkText
 import mozilla.components.compose.base.LinkTextState
 import mozilla.components.compose.base.button.FilledButton
+import mozilla.components.ui.animation.AnimatedIllustration
 import org.mozilla.fenix.R
 import org.mozilla.fenix.compose.ScrollIndicator
+import org.mozilla.fenix.nimbus.FxNimbus
 import org.mozilla.fenix.theme.FirefoxTheme
 
 private val TOU_IMAGE_HEIGHT = 176.dp
@@ -59,12 +59,12 @@ private val kitImageResources =
  * A Composable for displaying the terms of service onboarding page content.
  *
  * @param pageState The page content that's displayed.
- * @param eventHandler The event handler for all user interactions of this page.
+ * @param onAction Invoked when the user interacts with this page.
  */
 @Composable
-fun TermsOfServiceOnboardingPage(
+internal fun TermsOfServiceOnboardingPage(
     pageState: OnboardingPageState,
-    eventHandler: OnboardingTermsOfServiceEventHandler,
+    onAction: (OnboardingAction.TermsOfService) -> Unit,
 ) {
     Card(
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceBright),
@@ -82,7 +82,7 @@ fun TermsOfServiceOnboardingPage(
             val scrollState = rememberScrollState()
 
             if (pageState.isSmallDevice) {
-                Spacer(modifier = Modifier.height(16.dp))
+                Spacer(modifier = Modifier.height(FirefoxTheme.layout.space.static200))
             } else {
                 Spacer(modifier = Modifier.weight(TITLE_TOP_SPACER_WEIGHT))
             }
@@ -102,7 +102,7 @@ fun TermsOfServiceOnboardingPage(
 
                         Spacer(Modifier.weight(1f))
 
-                        pageState.termsOfService?.let { BodyText(it, eventHandler) }
+                        pageState.termsOfService?.let { BodyText(it, onAction) }
 
                         Spacer(Modifier.height(26.dp))
                     }
@@ -117,12 +117,10 @@ fun TermsOfServiceOnboardingPage(
             FilledButton(
                 text = pageState.primaryButton.text,
                 modifier =
-                    Modifier.width(width = FirefoxTheme.layout.size.maxWidth.small)
-                        .defaultMinSize(minHeight = FirefoxTheme.layout.size.static600)
-                        .semantics {
-                            testTag = pageState.title + "onboarding_card.positive_button"
-                        },
-                onClick = pageState.primaryButton.onClick,
+                    Modifier.width(width = FirefoxTheme.layout.size.maxWidth.small).semantics {
+                        testTag = pageState.title + "onboarding_card.positive_button"
+                    },
+                onClick = hapticOnClick(pageState.primaryButton.onClick),
             )
         }
     }
@@ -134,21 +132,18 @@ fun TermsOfServiceOnboardingPage(
 
 @Composable
 private fun Header(pageState: OnboardingPageState) {
-    val currentImageIndex = remember { mutableIntStateOf(0) }
-    val currentImageRes = kitImageResources[currentImageIndex.intValue]
-
-    Image(
-        painter = painterResource(id = currentImageRes),
-        contentDescription = null, // Decorative image only.
-        modifier =
-            Modifier.height(pageState.imageHeight()).clickable(
-                role = Role.Button,
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null, // Prevents onClick press/ripple animation
-            ) {
-                currentImageIndex.intValue = nextCyclicImageIndex(currentImageIndex.intValue, kitImageResources.size)
-            },
-    )
+    if (FxNimbus.features.onboardingKitAnimation.value().enabled) {
+        AnimatedIllustration(
+            animationResource = R.raw.terms_of_use_hero_animation,
+            staticDrawableResource = R.drawable.terms_of_use_hero,
+            modifier = Modifier.height(pageState.imageHeight()),
+            contentDescription = null, // Decorative image only.
+            iterations = 1,
+            replayOnClick = true,
+        )
+    } else {
+        KitImage(pageState)
+    }
 
     Spacer(Modifier.height(20.dp))
 
@@ -161,6 +156,25 @@ private fun Header(pageState: OnboardingPageState) {
     Spacer(Modifier.height(20.dp))
 
     pageState.termsOfService?.subheaderOneText?.let { SubHeader(it) }
+}
+
+@Composable
+private fun KitImage(pageState: OnboardingPageState) {
+    val currentImageIndex = remember { mutableIntStateOf(0) }
+    val currentImageRes = kitImageResources[currentImageIndex.intValue]
+
+    Image(
+        painter = painterResource(id = currentImageRes),
+        contentDescription = null, // Decorative image only.
+        modifier =
+            Modifier.height(pageState.imageHeight()).clickable(
+                role = Role.Button,
+                interactionSource = null,
+                indication = null, // Prevents onClick press/ripple animation
+            ) {
+                currentImageIndex.intValue = nextCyclicImageIndex(currentImageIndex.intValue, kitImageResources.size)
+            },
+    )
 }
 
 private fun OnboardingPageState.imageHeight() =
@@ -194,7 +208,7 @@ private fun SubHeader(text: String) {
 @Composable
 private fun BodyText(
     termsOfService: OnboardingTermsOfService,
-    eventHandler: OnboardingTermsOfServiceEventHandler,
+    onAction: (OnboardingAction.TermsOfService) -> Unit,
 ) {
     with(termsOfService) {
         Column(modifier = Modifier.padding(horizontal = FirefoxTheme.layout.space.static100)) {
@@ -202,7 +216,10 @@ private fun BodyText(
                 LinkTextState(
                     text = lineOneLinkText,
                     url = lineOneLinkUrl,
-                    onClick = eventHandler::onTermsOfServiceLinkClicked,
+                    onClick =
+                        hapticOnLinkClick { url ->
+                            onAction(OnboardingAction.TermsOfService.TermsOfServiceLinkClicked(url))
+                        },
                 )
             BodyLinkText(
                 lineOneText.updateFirstPlaceholder(lineOneLinkText),
@@ -213,7 +230,10 @@ private fun BodyText(
                 LinkTextState(
                     text = lineTwoLinkText,
                     url = lineTwoLinkUrl,
-                    onClick = eventHandler::onPrivacyNoticeLinkClicked,
+                    onClick =
+                        hapticOnLinkClick { url ->
+                            onAction(OnboardingAction.TermsOfService.PrivacyNoticeLinkClicked(url))
+                        },
                 )
             BodyLinkText(
                 lineTwoText.updateFirstPlaceholder(lineTwoLinkText),
@@ -224,7 +244,10 @@ private fun BodyText(
                 LinkTextState(
                     text = lineThreeLinkText,
                     url = "", // No URL
-                    onClick = { _ -> eventHandler.onManagePrivacyPreferencesLinkClicked() },
+                    onClick =
+                        hapticOnLinkClick {
+                            onAction(OnboardingAction.TermsOfService.ManagePrivacyPreferencesLinkClicked)
+                        },
                 )
             BodyLinkText(
                 lineThreeText.updateFirstPlaceholder(lineThreeLinkText),
@@ -284,7 +307,7 @@ private fun OnboardingPagePreview() {
                             onClick = {},
                         ),
                 ),
-            eventHandler = object : OnboardingTermsOfServiceEventHandler {},
+            onAction = {},
         )
     }
 }

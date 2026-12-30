@@ -4,8 +4,6 @@
 
 package org.mozilla.fenix.tabstray.controller
 
-import android.content.Context
-import androidx.core.net.toUri
 import androidx.navigation.NavController
 import androidx.navigation.NavDestination
 import androidx.navigation.NavDirections
@@ -26,7 +24,6 @@ import kotlin.test.assertNotNull
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runTest
 import mozilla.appservices.places.BookmarkRoot
-import mozilla.components.browser.state.selector.selectedTab
 import mozilla.components.browser.state.state.BrowserState
 import mozilla.components.browser.state.state.TabSessionState
 import mozilla.components.browser.state.state.content.DownloadState
@@ -43,6 +40,8 @@ import mozilla.components.concept.storage.BookmarkNodeType
 import mozilla.components.feature.accounts.push.CloseTabsUseCases
 import mozilla.components.feature.search.SearchUseCases
 import mozilla.components.feature.session.SessionUseCases
+import mozilla.components.feature.tab.settings.data.TabSettings
+import mozilla.components.feature.tabdata.coordinator.fakes.FakeTabDataCoordinator
 import mozilla.components.feature.tabs.TabsUseCases
 import mozilla.components.service.fxa.manager.FxaAccountManager
 import mozilla.components.support.test.middleware.CaptureActionsMiddleware
@@ -64,7 +63,6 @@ import org.mozilla.fenix.R
 import org.mozilla.fenix.browser.browsingmode.BrowsingMode
 import org.mozilla.fenix.browser.browsingmode.BrowsingModeManager
 import org.mozilla.fenix.components.AppStore
-import org.mozilla.fenix.components.TabCollectionStorage
 import org.mozilla.fenix.components.accounts.FenixFxAEntryPoint
 import org.mozilla.fenix.components.appstate.AppState
 import org.mozilla.fenix.components.bookmarks.BookmarksUseCase
@@ -80,11 +78,11 @@ import org.mozilla.fenix.home.HomeScreenViewModel.Companion.ALL_NORMAL_TABS
 import org.mozilla.fenix.home.HomeScreenViewModel.Companion.ALL_PRIVATE_TABS
 import org.mozilla.fenix.tabstray.data.TabGroupTheme
 import org.mozilla.fenix.tabstray.data.TabsTrayItem
-import org.mozilla.fenix.tabstray.data.createTabGroup
 import org.mozilla.fenix.tabstray.redux.action.TabsTrayAction
 import org.mozilla.fenix.tabstray.redux.state.Page
 import org.mozilla.fenix.tabstray.redux.state.TabsTrayState
 import org.mozilla.fenix.tabstray.redux.store.TabsTrayStore
+import org.mozilla.fenix.tabstray.telemetry.TabCloseType
 import org.mozilla.fenix.tabstray.ui.TabManagementFragmentDirections
 import org.mozilla.fenix.utils.Settings
 import org.robolectric.RobolectricTestRunner
@@ -93,7 +91,7 @@ import org.robolectric.RobolectricTestRunner
 class DefaultTabManagerControllerTest {
     @RelaxedMockK private lateinit var trayStore: TabsTrayStore
 
-    @RelaxedMockK private lateinit var browserStore: BrowserStore
+    private var browserStore = BrowserStore()
 
     @RelaxedMockK private lateinit var browsingModeManager: BrowsingModeManager
 
@@ -110,15 +108,15 @@ class DefaultTabManagerControllerTest {
     private lateinit var loadUrlUseCase: SessionUseCases.DefaultLoadUrlUseCase
     private lateinit var searchUseCases: SearchUseCases
     private lateinit var homepageTitle: String
-    private lateinit var context: Context
 
     private val appStore: AppStore = mockk(relaxed = true)
     private val settings: Settings = mockk(relaxed = true)
+    private val tabDataCoordinator =
+        FakeTabDataCoordinator(initialTabSettings = TabSettings(tabGroupsEnabled = true, inactiveTabsEnabled = true))
     private val shareUseCases: ShareUseCases = mockk(relaxed = true)
 
     private val addBookmarkUseCase: BookmarksUseCase.AddBookmarksUseCase = mockk(relaxed = true)
     private val closeSyncedTabsUseCases: CloseTabsUseCases = mockk(relaxed = true)
-    private val collectionStorage: TabCollectionStorage = mockk(relaxed = true)
     private val testDispatcher = StandardTestDispatcher()
 
     private val testNormalTab =
@@ -138,7 +136,6 @@ class DefaultTabManagerControllerTest {
     @Before
     fun setup() {
         MockKAnnotations.init(this)
-        context = spyk(testContext)
         loadUrlUseCase = mockk(relaxed = true)
         searchUseCases = mockk(relaxed = true)
         homepageTitle = testContext.getString(R.string.tab_tray_homepage_tab)
@@ -147,7 +144,6 @@ class DefaultTabManagerControllerTest {
                 every { getProfilerTime() } returns PROFILER_START_TIME
                 every { isProfilerActive() } returns true
             }
-        every { settings.inactiveTabsAreEnabled } returns true
     }
 
     @Test
@@ -313,14 +309,41 @@ class DefaultTabManagerControllerTest {
     @Test
     fun `WHEN handleTabDeletion is called THEN Event#ClosedExistingTab is added to telemetry`() {
         val tab = createTab(id = "testTabId", url = "https://mozilla.org", private = true)
+        setUpSingleUnselectedPrivateTabState(tab)
 
         assertNull(TabsTray.closedExistingTab.testGetValue())
 
-        every { browserStore.state } returns
-            mockk {
-                every { tabs } returns listOf(tab)
-                every { selectedTabId } returns "otherTabId"
-            }
+        createController().handleTabDeletion(TabsTrayItem.Tab(tab = tab), "unknown", TabCloseType.TAP)
+        assertNotNull(TabsTray.closedExistingTab.testGetValue())
+    }
+
+    @Test
+    fun `WHEN handleTabDeletion is called with the tap close type THEN Event#ClosedExistingTab is recorded with the tap type`() {
+        val tab = createTab(id = "testTabId", url = "https://mozilla.org", private = true)
+        setUpSingleUnselectedPrivateTabState(tab)
+
+        createController().handleTabDeletion(TabsTrayItem.Tab(tab = tab), "test_source", TabCloseType.TAP)
+
+        val event = TabsTray.closedExistingTab.testGetValue()!!.single()
+        assertEquals("test_source", event.extra?.get("source"))
+        assertEquals(TabCloseType.TAP.telemetryId, event.extra?.get("type"))
+    }
+
+    @Test
+    fun `WHEN handleTabDeletion is called with the swipe close type THEN Event#ClosedExistingTab is recorded with the swipe type`() {
+        val tab = createTab(id = "testTabId", url = "https://mozilla.org", private = true)
+        setUpSingleUnselectedPrivateTabState(tab)
+
+        createController().handleTabDeletion(TabsTrayItem.Tab(tab = tab), "test_source", TabCloseType.SWIPE)
+
+        val event = TabsTray.closedExistingTab.testGetValue()!!.single()
+        assertEquals("test_source", event.extra?.get("source"))
+        assertEquals(TabCloseType.SWIPE.telemetryId, event.extra?.get("type"))
+    }
+
+    private fun setUpSingleUnselectedPrivateTabState(tab: TabSessionState) {
+
+        browserStore = BrowserStore(BrowserState(tabs = listOf(tab)))
 
         every { trayStore.state } returns
             mockk {
@@ -334,9 +357,6 @@ class DefaultTabManagerControllerTest {
                         every { tabs } returns emptyList()
                     }
             }
-
-        createController().handleTabDeletion(TabsTrayItem.Tab(tab = tab), "unknown")
-        assertNotNull(TabsTray.closedExistingTab.testGetValue())
     }
 
     @Test
@@ -345,20 +365,22 @@ class DefaultTabManagerControllerTest {
 
         val tab = createTab(id = "testTabId", url = "https://mozilla.org", private = true)
 
-        every { browserStore.state } returns
-            mockk {
-                every { tabs } returns listOf(tab)
-                every { selectedTabId } returns "testTabId"
-                every { downloads } returns
-                    mapOf(
-                        "1" to
-                            DownloadState(
-                                "https://mozilla.org/download",
-                                private = true,
-                                status = DownloadState.Status.DOWNLOADING,
-                            )
-                    )
-            }
+        browserStore =
+            BrowserStore(
+                BrowserState(
+                    tabs = listOf(tab),
+                    selectedTabId = "testTabId",
+                    downloads =
+                        mapOf(
+                            "1" to
+                                DownloadState(
+                                    "https://mozilla.org/download",
+                                    private = true,
+                                    status = DownloadState.Status.DOWNLOADING,
+                                )
+                        ),
+                )
+            )
 
         every { trayStore.state } returns
             mockk {
@@ -380,7 +402,7 @@ class DefaultTabManagerControllerTest {
                 }
             )
 
-        controller.handleTabDeletion(TabsTrayItem.Tab(tab = tab), "unknown")
+        controller.handleTabDeletion(TabsTrayItem.Tab(tab = tab), "unknown", TabCloseType.TAP)
 
         assertTrue(showCancelledDownloadWarningInvoked)
     }
@@ -411,7 +433,7 @@ class DefaultTabManagerControllerTest {
     fun `GIVEN not already on browserFragment WHEN handleNavigateToBrowser is called and popBackStack fails THEN it navigates to browserFragment`() {
         every { navController.currentDestination?.id } returns R.id.browserFragment + 1
         every { navController.popBackStack(R.id.browserFragment, false) } returns false
-        every { browserStore.state.selectedTab?.content?.url } returns "https://www.mozilla.org"
+        browserStore = BrowserStore(BrowserState(tabs = listOf(testNormalTab), selectedTabId = testNormalTab.id))
 
         createController().handleNavigateToBrowser()
 
@@ -467,11 +489,7 @@ class DefaultTabManagerControllerTest {
     fun `GIVEN more tabs opened WHEN handleTabDeletion is called THEN that tab is removed and an undo snackbar is shown`() {
         val tab = createTab(id = "22", url = "https://mozilla.org", private = true)
 
-        every { browserStore.state } returns
-            mockk {
-                every { tabs } returns listOf(tab, testNormalTab)
-                every { selectedTabId } returns "0"
-            }
+        browserStore = BrowserStore(BrowserState(tabs = listOf(tab, testNormalTab)))
 
         every { trayStore.state } returns
             mockk {
@@ -493,7 +511,7 @@ class DefaultTabManagerControllerTest {
                     showUndoSnackbarForTabInvoked = true
                 }
             )
-            .handleTabDeletion(TabsTrayItem.Tab(tab = tab))
+            .handleTabDeletion(TabsTrayItem.Tab(tab = tab), tabCloseType = TabCloseType.TAP)
 
         verify { tabsUseCases.removeTab("22", emptySet()) }
         assertTrue(showUndoSnackbarForTabInvoked)
@@ -503,16 +521,11 @@ class DefaultTabManagerControllerTest {
     fun `GIVEN only one tab is open WHEN handleTabDeletion is called THEN it navigates to home where the tab will be removed`() {
         val testTabId = "33"
         var showUndoSnackbarForTabInvoked = false
-        val controller = spyk(createController(showUndoSnackbarForTab = { showUndoSnackbarForTabInvoked = true }))
-
         val tab = createTab(id = testTabId, url = "https://mozilla.org", private = true)
 
-        every { browserStore.state } returns
-            mockk {
-                every { tabs } returns listOf(tab)
-                every { selectedTabId } returns testTabId
-                every { downloads } returns emptyMap()
-            }
+        browserStore = BrowserStore(BrowserState(tabs = listOf(tab), selectedTabId = testTabId, downloads = emptyMap()))
+
+        val controller = spyk(createController(showUndoSnackbarForTab = { showUndoSnackbarForTabInvoked = true }))
 
         every { trayStore.state } returns
             mockk {
@@ -527,7 +540,7 @@ class DefaultTabManagerControllerTest {
                     }
             }
 
-        controller.handleTabDeletion(TabsTrayItem.Tab(tab = tab))
+        controller.handleTabDeletion(TabsTrayItem.Tab(tab = tab), tabCloseType = TabCloseType.TAP)
 
         verify { controller.dismissTabManagerAndNavigateHome(testTabId) }
 
@@ -541,16 +554,11 @@ class DefaultTabManagerControllerTest {
         every { settings.enableHomepageAsNewTab } returns true
         val testTabId = "33"
         var showUndoSnackbarForTabInvoked = false
-        val controller = spyk(createController(showUndoSnackbarForTab = { showUndoSnackbarForTabInvoked = true }))
-
         val tab = createTab(id = testTabId, url = "https://mozilla.org", private = true)
 
-        every { browserStore.state } returns
-            mockk {
-                every { tabs } returns listOf(tab)
-                every { selectedTabId } returns testTabId
-                every { downloads } returns emptyMap()
-            }
+        browserStore = BrowserStore(BrowserState(tabs = listOf(tab), selectedTabId = testTabId, downloads = emptyMap()))
+
+        val controller = spyk(createController(showUndoSnackbarForTab = { showUndoSnackbarForTabInvoked = true }))
 
         every { trayStore.state } returns
             mockk {
@@ -565,7 +573,7 @@ class DefaultTabManagerControllerTest {
                     }
             }
 
-        controller.handleTabDeletion(TabsTrayItem.Tab(tab = tab))
+        controller.handleTabDeletion(TabsTrayItem.Tab(tab = tab), tabCloseType = TabCloseType.TAP)
 
         verify(exactly = 0) { controller.dismissTabManagerAndNavigateHome(testTabId) }
 
@@ -576,16 +584,13 @@ class DefaultTabManagerControllerTest {
 
     @Test
     fun `WHEN deleteMultipleTabs is called to close all private tabs THEN that it navigates to home where that tabs will be removed`() {
-        val controller = spyk(createController())
-
         val privateTab1 = createTab(id = "1", url = "https://mozilla.org", private = true)
         val privateTab2 = createTab(id = "2", url = "https://mozilla.org", private = true)
         val tabItems = listOf(TabsTrayItem.Tab(tab = privateTab1), TabsTrayItem.Tab(tab = privateTab2))
 
-        every { browserStore.state } returns
-            mockk {
-                every { tabs } returns listOf(privateTab1, privateTab2)
-            }
+        browserStore = BrowserStore(BrowserState(tabs = listOf(privateTab1, privateTab2)))
+
+        val controller = spyk(createController())
 
         every { trayStore.state } returns
             mockk {
@@ -609,6 +614,13 @@ class DefaultTabManagerControllerTest {
         every { settings.enableHomepageAsNewTab } returns true
         var undoSnackbarIsPrivate: Boolean? = null
         var undoSnackbarTabCount: Int? = null
+
+        val privateTab1 = createTab(id = "1", url = "https://mozilla.org", private = true)
+        val privateTab2 = createTab(id = "2", url = "https://mozilla.org", private = true)
+        val tabItems = listOf(TabsTrayItem.Tab(tab = privateTab1), TabsTrayItem.Tab(tab = privateTab2))
+
+        browserStore = BrowserStore(BrowserState(tabs = listOf(privateTab1, privateTab2)))
+
         val controller =
             spyk(
                 createController(
@@ -618,15 +630,6 @@ class DefaultTabManagerControllerTest {
                     }
                 )
             )
-
-        val privateTab1 = createTab(id = "1", url = "https://mozilla.org", private = true)
-        val privateTab2 = createTab(id = "2", url = "https://mozilla.org", private = true)
-        val tabItems = listOf(TabsTrayItem.Tab(tab = privateTab1), TabsTrayItem.Tab(tab = privateTab2))
-
-        every { browserStore.state } returns
-            mockk {
-                every { tabs } returns listOf(privateTab1, privateTab2)
-            }
 
         every { trayStore.state } returns
             mockk {
@@ -669,10 +672,7 @@ class DefaultTabManagerControllerTest {
                 TabsTrayItem.Tab(tab = inactiveTab),
             )
 
-        every { browserStore.state } returns
-            mockk {
-                every { tabs } returns listOf(normalTab1, normalTab2, inactiveTab)
-            }
+        browserStore = BrowserStore(BrowserState(tabs = listOf(normalTab1, normalTab2, inactiveTab)))
 
         every { trayStore.state } returns
             mockk {
@@ -698,10 +698,7 @@ class DefaultTabManagerControllerTest {
         val normalTab2 = createTab(id = "2", url = "https://mozilla.org", private = false)
         val tabItems = listOf(TabsTrayItem.Tab(tab = normalTab1), TabsTrayItem.Tab(tab = normalTab2))
 
-        every { browserStore.state } returns
-            mockk {
-                every { tabs } returns listOf(normalTab1, normalTab2)
-            }
+        browserStore = BrowserStore(BrowserState(tabs = listOf(normalTab1, normalTab2)))
 
         every { trayStore.state } returns
             mockk {
@@ -738,6 +735,13 @@ class DefaultTabManagerControllerTest {
     fun `WHEN deleteMultipleTabs is called to close some private tabs THEN that it uses tabsUseCases#removeTabs and shows an undo snackbar`() {
         var undoSnackbarIsPrivate: Boolean? = null
         var undoSnackbarTabCount: Int? = null
+
+        val privateTabToClose = createTab(id = "42", url = "https://mozilla.org", private = true)
+        val otherPrivateTab = createTab(id = "43", url = "https://mozilla.org", private = true)
+
+        browserStore =
+            BrowserStore(BrowserState(selectedTabId = "42", tabs = listOf(privateTabToClose, otherPrivateTab)))
+
         val controller =
             spyk(
                 createController(
@@ -747,15 +751,6 @@ class DefaultTabManagerControllerTest {
                     }
                 )
             )
-
-        val privateTabToClose = createTab(id = "42", url = "https://mozilla.org", private = true)
-        val otherPrivateTab = createTab(id = "43", url = "https://mozilla.org", private = true)
-
-        every { browserStore.state } returns
-            mockk {
-                every { selectedTabId } returns "42"
-                every { tabs } returns listOf(privateTabToClose, otherPrivateTab)
-            }
 
         every { trayStore.state } returns
             mockk {
@@ -785,6 +780,15 @@ class DefaultTabManagerControllerTest {
     fun `WHEN deleteMultipleTabs is called to close some normal tabs THEN that it uses tabsUseCases#removeTabs and shows an undo snackbar`() {
         var undoSnackbarIsPrivate: Boolean? = null
         var undoSnackbarTabCount: Int? = null
+
+        val normalTab1 = createTab(id = "24", url = "https://mozilla.org", private = false)
+        val normalTab2 = createTab(id = "25", url = "https://mozilla.org", private = false)
+
+        browserStore =
+            BrowserStore(
+                BrowserState(tabs = listOf(normalTab1, normalTab2), selectedTabId = "24", downloads = emptyMap())
+            )
+
         val controller =
             spyk(
                 createController(
@@ -793,16 +797,6 @@ class DefaultTabManagerControllerTest {
                         undoSnackbarTabCount = count
                     }
                 )
-            )
-
-        val normalTab1 = createTab(id = "24", url = "https://mozilla.org", private = false)
-        val normalTab2 = createTab(id = "25", url = "https://mozilla.org", private = false)
-
-        every { browserStore.state } returns
-            BrowserState(
-                tabs = listOf(normalTab1, normalTab2),
-                selectedTabId = "24",
-                downloads = emptyMap(),
             )
 
         every { trayStore.state } returns
@@ -833,6 +827,15 @@ class DefaultTabManagerControllerTest {
     fun `GIVEN homepage as new tab is enabled WHEN deleteMultipleTabs is called to close some normal tabs THEN that it uses tabsUseCases#removeTabs and shows an undo snackbar`() {
         var undoSnackbarIsPrivate: Boolean? = null
         var undoSnackbarTabCount: Int? = null
+
+        val normalTab1 = createTab(id = "24", url = "https://mozilla.org", private = false)
+        val normalTab2 = createTab(id = "25", url = "https://mozilla.org", private = false)
+
+        browserStore =
+            BrowserStore(
+                BrowserState(tabs = listOf(normalTab1, normalTab2), selectedTabId = "24", downloads = emptyMap())
+            )
+
         val controller =
             spyk(
                 createController(
@@ -841,16 +844,6 @@ class DefaultTabManagerControllerTest {
                         undoSnackbarTabCount = count
                     }
                 )
-            )
-
-        val normalTab1 = createTab(id = "24", url = "https://mozilla.org", private = false)
-        val normalTab2 = createTab(id = "25", url = "https://mozilla.org", private = false)
-
-        every { browserStore.state } returns
-            BrowserState(
-                tabs = listOf(normalTab1, normalTab2),
-                selectedTabId = "24",
-                downloads = emptyMap(),
             )
 
         every { trayStore.state } returns
@@ -889,12 +882,10 @@ class DefaultTabManagerControllerTest {
                 createdAt = 0L,
             )
 
-        every { browserStore.state } returns
-            mockk {
-                every { tabs } returns listOf(activeTab, inactiveTab)
-                every { selectedTabId } returns "activeId"
-                every { downloads } returns emptyMap()
-            }
+        browserStore =
+            BrowserStore(
+                BrowserState(tabs = listOf(activeTab, inactiveTab), selectedTabId = "activeId", downloads = emptyMap())
+            )
 
         every { trayStore.state } returns
             mockk {
@@ -909,7 +900,7 @@ class DefaultTabManagerControllerTest {
 
         val controller = spyk(createController())
 
-        controller.handleTabDeletion(TabsTrayItem.Tab(tab = activeTab))
+        controller.handleTabDeletion(TabsTrayItem.Tab(tab = activeTab), tabCloseType = TabCloseType.TAP)
 
         verify { controller.dismissTabManagerAndNavigateHome("activeId") }
 
@@ -929,11 +920,9 @@ class DefaultTabManagerControllerTest {
                 createdAt = 0L,
             )
 
-        every { browserStore.state } returns
-            BrowserState(
-                tabs = listOf(activeTab, inactiveTab),
-                selectedTabId = "activeId",
-                downloads = emptyMap(),
+        browserStore =
+            BrowserStore(
+                BrowserState(tabs = listOf(activeTab, inactiveTab), selectedTabId = "activeId", downloads = emptyMap())
             )
 
         every { trayStore.state } returns
@@ -948,7 +937,7 @@ class DefaultTabManagerControllerTest {
         var showUndoSnackbarForTabInvoked = false
         val controller = spyk(createController(showUndoSnackbarForTab = { showUndoSnackbarForTabInvoked = true }))
 
-        controller.handleTabDeletion(TabsTrayItem.Tab(tab = activeTab))
+        controller.handleTabDeletion(TabsTrayItem.Tab(tab = activeTab), tabCloseType = TabCloseType.TAP)
 
         assertTrue(showUndoSnackbarForTabInvoked)
         verify(exactly = 0) { controller.dismissTabManagerAndNavigateHome(any()) }
@@ -970,10 +959,7 @@ class DefaultTabManagerControllerTest {
 
         val activeTabItems = listOf(TabsTrayItem.Tab(activeTab1), TabsTrayItem.Tab(activeTab2))
 
-        every { browserStore.state } returns
-            mockk {
-                every { tabs } returns listOf(activeTab1, activeTab2, inactiveTab)
-            }
+        browserStore = BrowserStore(BrowserState(tabs = listOf(activeTab1, activeTab2, inactiveTab)))
 
         every { trayStore.state } returns
             mockk {
@@ -1014,10 +1000,7 @@ class DefaultTabManagerControllerTest {
                 TabsTrayItem.Tab(inactiveTab),
             )
 
-        every { browserStore.state } returns
-            mockk {
-                every { tabs } returns listOf(activeTab1, activeTab2, inactiveTab)
-            }
+        browserStore = BrowserStore(BrowserState(tabs = listOf(activeTab1, activeTab2, inactiveTab)))
 
         every { trayStore.state } returns
             mockk {
@@ -1063,11 +1046,13 @@ class DefaultTabManagerControllerTest {
                 createdAt = 0L,
             )
 
-        every { browserStore.state } returns
-            BrowserState(
-                tabs = listOf(active1, active2, inactiveTab),
-                selectedTabId = "active1",
-                downloads = emptyMap(),
+        browserStore =
+            BrowserStore(
+                BrowserState(
+                    tabs = listOf(active1, active2, inactiveTab),
+                    selectedTabId = "active1",
+                    downloads = emptyMap(),
+                )
             )
 
         every { trayStore.state } returns
@@ -1092,7 +1077,7 @@ class DefaultTabManagerControllerTest {
                 )
             )
 
-        controller.handleTabDeletion(TabsTrayItem.Tab(tab = active1))
+        controller.handleTabDeletion(TabsTrayItem.Tab(tab = active1), tabCloseType = TabCloseType.TAP)
 
         verify { tabsUseCases.removeTab(tabId = "active1", excludedFallbackTabIds = setOf("inactive1")) }
         verify(exactly = 0) { controller.dismissTabManagerAndNavigateHome(sessionId = any()) }
@@ -1122,10 +1107,7 @@ class DefaultTabManagerControllerTest {
 
         val itemsToDelete = listOf(TabsTrayItem.Tab(grouped1), TabsTrayItem.Tab(grouped2))
 
-        every { browserStore.state } returns
-            mockk {
-                every { tabs } returns listOf(grouped1, grouped2, inactiveTab)
-            }
+        browserStore = BrowserStore(BrowserState(tabs = listOf(grouped1, grouped2, inactiveTab)))
 
         every { trayStore.state } returns
             mockk {
@@ -1169,10 +1151,7 @@ class DefaultTabManagerControllerTest {
 
         val itemsToDelete = listOf(TabsTrayItem.Tab(grouped1), TabsTrayItem.Tab(grouped2))
 
-        every { browserStore.state } returns
-            mockk {
-                every { tabs } returns listOf(grouped1, grouped2, inactiveTab)
-            }
+        browserStore = BrowserStore(BrowserState(tabs = listOf(grouped1, grouped2, inactiveTab)))
 
         every { trayStore.state } returns
             mockk {
@@ -1211,11 +1190,13 @@ class DefaultTabManagerControllerTest {
         val focusedPrivateTab = createTab(id = "focusedPrivate", url = "https://mozilla.org", private = true)
         val otherPrivateTab = createTab(id = "otherPrivate", url = "https://mozilla.org", private = true)
 
-        every { browserStore.state } returns
-            BrowserState(
-                tabs = listOf(focusedPrivateTab, otherPrivateTab),
-                selectedTabId = "focusedPrivate",
-                downloads = emptyMap(),
+        browserStore =
+            BrowserStore(
+                BrowserState(
+                    tabs = listOf(focusedPrivateTab, otherPrivateTab),
+                    selectedTabId = "focusedPrivate",
+                    downloads = emptyMap(),
+                )
             )
 
         every { trayStore.state } returns
@@ -1244,7 +1225,7 @@ class DefaultTabManagerControllerTest {
                 )
             )
 
-        controller.handleTabDeletion(TabsTrayItem.Tab(tab = focusedPrivateTab))
+        controller.handleTabDeletion(TabsTrayItem.Tab(tab = focusedPrivateTab), tabCloseType = TabCloseType.TAP)
 
         verify { tabsUseCases.removeTab(tabId = "focusedPrivate", excludedFallbackTabIds = any()) }
         verify(exactly = 0) { controller.dismissTabManagerAndNavigateHome(any()) }
@@ -1256,11 +1237,13 @@ class DefaultTabManagerControllerTest {
         val focusedNormalTab = createTab(id = "focusedNormal", url = "https://mozilla.org", private = false)
         val otherNormalTab = createTab(id = "otherNormal", url = "https://mozilla.org", private = false)
 
-        every { browserStore.state } returns
-            BrowserState(
-                tabs = listOf(focusedNormalTab, otherNormalTab),
-                selectedTabId = "focusedNormal",
-                downloads = emptyMap(),
+        browserStore =
+            BrowserStore(
+                BrowserState(
+                    tabs = listOf(focusedNormalTab, otherNormalTab),
+                    selectedTabId = "focusedNormal",
+                    downloads = emptyMap(),
+                )
             )
 
         every { trayStore.state } returns
@@ -1289,7 +1272,7 @@ class DefaultTabManagerControllerTest {
                 )
             )
 
-        controller.handleTabDeletion(TabsTrayItem.Tab(tab = focusedNormalTab))
+        controller.handleTabDeletion(TabsTrayItem.Tab(tab = focusedNormalTab), tabCloseType = TabCloseType.TAP)
 
         verify { tabsUseCases.removeTab(tabId = "focusedNormal", excludedFallbackTabIds = emptySet()) }
         verify(exactly = 0) { controller.dismissTabManagerAndNavigateHome(any()) }
@@ -1302,11 +1285,9 @@ class DefaultTabManagerControllerTest {
 
         val displayTab = TabsTrayItem.Tab(tab = normalTab)
 
-        every { browserStore.state } returns
-            BrowserState(
-                tabs = listOf(normalTab),
-                selectedTabId = "onlyNormalTab",
-                downloads = emptyMap(),
+        browserStore =
+            BrowserStore(
+                BrowserState(tabs = listOf(normalTab), selectedTabId = "onlyNormalTab", downloads = emptyMap())
             )
 
         every { trayStore.state } returns
@@ -1327,7 +1308,7 @@ class DefaultTabManagerControllerTest {
                 )
             )
 
-        controller.handleTabDeletion(displayTab)
+        controller.handleTabDeletion(displayTab, tabCloseType = TabCloseType.TAP)
 
         verify { controller.dismissTabManagerAndNavigateHome(displayTab.id) }
         verify(exactly = 0) { tabsUseCases.removeTab(tabId = displayTab.id, excludedFallbackTabIds = any()) }
@@ -1341,11 +1322,9 @@ class DefaultTabManagerControllerTest {
 
         val displayTab = TabsTrayItem.Tab(tab = normalTab)
 
-        every { browserStore.state } returns
-            BrowserState(
-                tabs = listOf(normalTab),
-                selectedTabId = "onlyNormalTab",
-                downloads = emptyMap(),
+        browserStore =
+            BrowserStore(
+                BrowserState(tabs = listOf(normalTab), selectedTabId = "onlyNormalTab", downloads = emptyMap())
             )
 
         every { trayStore.state } returns
@@ -1366,7 +1345,7 @@ class DefaultTabManagerControllerTest {
                 )
             )
 
-        controller.handleTabDeletion(displayTab)
+        controller.handleTabDeletion(displayTab, tabCloseType = TabCloseType.TAP)
 
         verify(exactly = 0) { controller.dismissTabManagerAndNavigateHome(displayTab.id) }
         verify { tabsUseCases.removeTab(tabId = displayTab.id, excludedFallbackTabIds = any()) }
@@ -1379,11 +1358,7 @@ class DefaultTabManagerControllerTest {
         val privateTab2 = createTab(id = "private2", url = "https://mozilla.org", private = true)
         val tabItems = listOf(TabsTrayItem.Tab(tab = privateTab1), TabsTrayItem.Tab(tab = privateTab2))
 
-        every { browserStore.state } returns
-            BrowserState(
-                tabs = listOf(privateTab1, privateTab2),
-                downloads = emptyMap(),
-            )
+        browserStore = BrowserStore(BrowserState(tabs = listOf(privateTab1, privateTab2), downloads = emptyMap()))
 
         every { trayStore.state } returns
             TabsTrayState(
@@ -1408,11 +1383,7 @@ class DefaultTabManagerControllerTest {
         val privateTab2 = createTab(id = "private2", url = "https://mozilla.org", private = true)
         val tabItems = listOf(TabsTrayItem.Tab(tab = privateTab1), TabsTrayItem.Tab(tab = privateTab2))
 
-        every { browserStore.state } returns
-            BrowserState(
-                tabs = listOf(privateTab1, privateTab2),
-                downloads = emptyMap(),
-            )
+        browserStore = BrowserStore(BrowserState(tabs = listOf(privateTab1, privateTab2), downloads = emptyMap()))
 
         every { trayStore.state } returns
             TabsTrayState(
@@ -1450,11 +1421,7 @@ class DefaultTabManagerControllerTest {
 
         val normalTabItems = listOf(TabsTrayItem.Tab(normalTab1), TabsTrayItem.Tab(normalTab2))
 
-        every { browserStore.state } returns
-            BrowserState(
-                tabs = listOf(normalTab1, normalTab2),
-                downloads = emptyMap(),
-            )
+        browserStore = BrowserStore(BrowserState(tabs = listOf(normalTab1, normalTab2), downloads = emptyMap()))
 
         every { trayStore.state } returns
             TabsTrayState(
@@ -1480,11 +1447,7 @@ class DefaultTabManagerControllerTest {
 
         val normalTabItems = listOf(TabsTrayItem.Tab(normalTab1), TabsTrayItem.Tab(normalTab2))
 
-        every { browserStore.state } returns
-            BrowserState(
-                tabs = listOf(normalTab1, normalTab2),
-                downloads = emptyMap(),
-            )
+        browserStore = BrowserStore(BrowserState(tabs = listOf(normalTab1, normalTab2), downloads = emptyMap()))
 
         every { trayStore.state } returns
             TabsTrayState(
@@ -1532,11 +1495,7 @@ class DefaultTabManagerControllerTest {
                 closed = false,
             )
 
-        every { browserStore.state } returns
-            BrowserState(
-                tabs = listOf(groupedTab1, groupedTab2),
-                downloads = emptyMap(),
-            )
+        browserStore = BrowserStore(BrowserState(tabs = listOf(groupedTab1, groupedTab2), downloads = emptyMap()))
 
         every { trayStore.state } returns
             TabsTrayState(
@@ -1570,11 +1529,7 @@ class DefaultTabManagerControllerTest {
                 closed = false,
             )
 
-        every { browserStore.state } returns
-            BrowserState(
-                tabs = listOf(groupedTab1, groupedTab2),
-                downloads = emptyMap(),
-            )
+        browserStore = BrowserStore(BrowserState(tabs = listOf(groupedTab1, groupedTab2), downloads = emptyMap()))
 
         every { trayStore.state } returns
             TabsTrayState(
@@ -1622,11 +1577,7 @@ class DefaultTabManagerControllerTest {
                 closed = true,
             )
 
-        every { browserStore.state } returns
-            BrowserState(
-                tabs = listOf(visibleTab, closedGroupTab),
-                downloads = emptyMap(),
-            )
+        browserStore = BrowserStore(BrowserState(tabs = listOf(visibleTab, closedGroupTab), downloads = emptyMap()))
 
         every { trayStore.state } returns
             TabsTrayState(
@@ -1661,11 +1612,7 @@ class DefaultTabManagerControllerTest {
                 closed = true,
             )
 
-        every { browserStore.state } returns
-            BrowserState(
-                tabs = listOf(visibleTab, closedGroupTab),
-                downloads = emptyMap(),
-            )
+        browserStore = BrowserStore(BrowserState(tabs = listOf(visibleTab, closedGroupTab), downloads = emptyMap()))
 
         every { trayStore.state } returns
             TabsTrayState(
@@ -1704,11 +1651,13 @@ class DefaultTabManagerControllerTest {
 
         val itemsToDelete = listOf(TabsTrayItem.Tab(tabToDelete), TabsTrayItem.Tab(tabToDelete2))
 
-        every { browserStore.state } returns
-            BrowserState(
-                tabs = listOf(focusedTab, tabToDelete, tabToDelete2),
-                selectedTabId = "focused",
-                downloads = emptyMap(),
+        browserStore =
+            BrowserStore(
+                BrowserState(
+                    tabs = listOf(focusedTab, tabToDelete, tabToDelete2),
+                    selectedTabId = "focused",
+                    downloads = emptyMap(),
+                )
             )
 
         every { trayStore.state } returns
@@ -1757,11 +1706,13 @@ class DefaultTabManagerControllerTest {
 
         val itemsToDelete = listOf(TabsTrayItem.Tab(focusedTab), TabsTrayItem.Tab(normalTabToDelete))
 
-        every { browserStore.state } returns
-            BrowserState(
-                tabs = listOf(focusedTab, normalTabToDelete, normalTabSurviving, inactiveTab),
-                selectedTabId = "focused_tab_to_delete",
-                downloads = emptyMap(),
+        browserStore =
+            BrowserStore(
+                BrowserState(
+                    tabs = listOf(focusedTab, normalTabToDelete, normalTabSurviving, inactiveTab),
+                    selectedTabId = "focused_tab_to_delete",
+                    downloads = emptyMap(),
+                )
             )
 
         every { trayStore.state } returns
@@ -1815,11 +1766,13 @@ class DefaultTabManagerControllerTest {
                 closed = true,
             )
 
-        every { browserStore.state } returns
-            BrowserState(
-                tabs = listOf(focusedTabToDelete, unselectedVisibleTab, tabInsideClosedGroup),
-                selectedTabId = "focused_tab_to_delete",
-                downloads = emptyMap(),
+        browserStore =
+            BrowserStore(
+                BrowserState(
+                    tabs = listOf(focusedTabToDelete, unselectedVisibleTab, tabInsideClosedGroup),
+                    selectedTabId = "focused_tab_to_delete",
+                    downloads = emptyMap(),
+                )
             )
 
         every { trayStore.state } returns
@@ -1860,11 +1813,8 @@ class DefaultTabManagerControllerTest {
 
         val itemsToDelete = listOf(TabsTrayItem.Tab(normalTabToDelete1), TabsTrayItem.Tab(normalTabToDelete2))
 
-        every { browserStore.state } returns
-            BrowserState(
-                tabs = listOf(normalTabToDelete1, normalTabToDelete2),
-                downloads = emptyMap(),
-            )
+        browserStore =
+            BrowserStore(BrowserState(tabs = listOf(normalTabToDelete1, normalTabToDelete2), downloads = emptyMap()))
 
         every { trayStore.state } returns
             TabsTrayState(
@@ -1890,11 +1840,8 @@ class DefaultTabManagerControllerTest {
 
         val itemsToDelete = listOf(TabsTrayItem.Tab(normalTabToDelete1), TabsTrayItem.Tab(normalTabToDelete2))
 
-        every { browserStore.state } returns
-            BrowserState(
-                tabs = listOf(normalTabToDelete1, normalTabToDelete2),
-                downloads = emptyMap(),
-            )
+        browserStore =
+            BrowserStore(BrowserState(tabs = listOf(normalTabToDelete1, normalTabToDelete2), downloads = emptyMap()))
 
         every { trayStore.state } returns
             TabsTrayState(
@@ -1951,10 +1898,12 @@ class DefaultTabManagerControllerTest {
                 closed = true,
             )
 
-        every { browserStore.state } returns
-            BrowserState(
-                tabs = listOf(visibleNormalTabToDelete, inactiveTab, tabInsideClosedGroup),
-                downloads = emptyMap(),
+        browserStore =
+            BrowserStore(
+                BrowserState(
+                    tabs = listOf(visibleNormalTabToDelete, inactiveTab, tabInsideClosedGroup),
+                    downloads = emptyMap(),
+                )
             )
 
         every { trayStore.state } returns
@@ -1998,10 +1947,12 @@ class DefaultTabManagerControllerTest {
                 closed = true,
             )
 
-        every { browserStore.state } returns
-            BrowserState(
-                tabs = listOf(visibleNormalTabToDelete, inactiveTab, tabInsideClosedGroup),
-                downloads = emptyMap(),
+        browserStore =
+            BrowserStore(
+                BrowserState(
+                    tabs = listOf(visibleNormalTabToDelete, inactiveTab, tabInsideClosedGroup),
+                    downloads = emptyMap(),
+                )
             )
 
         every { trayStore.state } returns
@@ -2039,11 +1990,9 @@ class DefaultTabManagerControllerTest {
     fun `GIVEN only one private tab is open WHEN handleDeleteTabWarningAccepted is called THEN it bypasses the download warning and navigates to home, where the tab is deleted`() {
         val tabToDelete = createTab(id = "private_last", url = "https://mozilla.org", private = true)
 
-        every { browserStore.state } returns
-            BrowserState(
-                tabs = listOf(tabToDelete),
-                selectedTabId = "private_last",
-                downloads = emptyMap(),
+        browserStore =
+            BrowserStore(
+                BrowserState(tabs = listOf(tabToDelete), selectedTabId = "private_last", downloads = emptyMap())
             )
 
         every { trayStore.state } returns
@@ -2071,11 +2020,9 @@ class DefaultTabManagerControllerTest {
         every { settings.enableHomepageAsNewTab } returns true
         val tabToDelete = createTab(id = "private_last", url = "https://mozilla.org", private = true)
 
-        every { browserStore.state } returns
-            BrowserState(
-                tabs = listOf(tabToDelete),
-                selectedTabId = "private_last",
-                downloads = emptyMap(),
+        browserStore =
+            BrowserStore(
+                BrowserState(tabs = listOf(tabToDelete), selectedTabId = "private_last", downloads = emptyMap())
             )
 
         every { trayStore.state } returns
@@ -2097,6 +2044,35 @@ class DefaultTabManagerControllerTest {
     }
 
     @Test
+    fun `WHEN handleDeletePrivateTabWarningAccepted is called THEN Event#ClosedExistingTab is recorded with the unknown type`() {
+        val tabToDelete = createTab(id = "private_last", url = "https://mozilla.org", private = true)
+
+        browserStore =
+            BrowserStore(
+                BrowserState(
+                    tabs = listOf(tabToDelete),
+                    selectedTabId = "private_last",
+                    downloads = emptyMap(),
+                )
+            )
+
+        every { trayStore.state } returns
+            TabsTrayState(
+                selectedTabId = "private_last",
+                privateBrowsing = TabsTrayState.PrivateBrowsingState(tabs = listOf(TabsTrayItem.Tab(tabToDelete))),
+                normalTabsState = TabsTrayState.NormalTabsState(items = emptyList()),
+                inactiveTabs = TabsTrayState.InactiveTabsState(tabs = emptyList()),
+                tabGroupState = TabsTrayState.TabGroupState(groups = emptyList()),
+            )
+
+        createController().handleDeletePrivateTabWarningAccepted(tabId = "private_last", source = "test_source")
+
+        val event = TabsTray.closedExistingTab.testGetValue()!!.single()
+        assertEquals("test_source", event.extra?.get("source"))
+        assertEquals(TabCloseType.UNKNOWN.telemetryId, event.extra?.get("type"))
+    }
+
+    @Test
     fun `WHEN onCloseAllPrivateTabsWarningConfirmed is called THEN it bypasses the download warning and navigates to home where the private tabs are deleted`() {
         val controller = spyk(createController())
 
@@ -2112,11 +2088,7 @@ class DefaultTabManagerControllerTest {
         val privateTab1 = createTab(id = "private1", url = "https://mozilla.org", private = true)
         val privateTab2 = createTab(id = "private2", url = "https://mozilla.org", private = true)
 
-        every { browserStore.state } returns
-            BrowserState(
-                tabs = listOf(privateTab1, privateTab2),
-                downloads = emptyMap(),
-            )
+        browserStore = BrowserStore(BrowserState(tabs = listOf(privateTab1, privateTab2), downloads = emptyMap()))
 
         var undoSnackbarIsPrivate: Boolean? = null
         var undoSnackbarTabCount: Int? = null
@@ -2222,6 +2194,7 @@ class DefaultTabManagerControllerTest {
         fenixBrowserUseCases =
             FenixBrowserUseCases(
                 appStore = appStore,
+                browserStore = BrowserStore(),
                 tabsUseCases = tabsUseCases,
                 loadUrlUseCase = loadUrlUseCase,
                 searchUseCases = searchUseCases,
@@ -2255,14 +2228,12 @@ class DefaultTabManagerControllerTest {
         every { tab.active() } returns entry
         every { entry.url } returns url
         every { settings.enableHomepageAsNewTab } returns true
-        every { browserStore.state } returns
-            mockk {
-                every { tabs } returns listOf(testNormalTab, testHomeTab)
-                every { selectedTabId } returns testHomeTab.id
-            }
+        browserStore =
+            BrowserStore(BrowserState(tabs = listOf(testNormalTab, testHomeTab), selectedTabId = testHomeTab.id))
         fenixBrowserUseCases =
             FenixBrowserUseCases(
                 appStore = AppStore(initialState = AppState(mode = BrowsingMode.Normal)),
+                browserStore = BrowserStore(),
                 tabsUseCases = tabsUseCases,
                 loadUrlUseCase = loadUrlUseCase,
                 searchUseCases = searchUseCases,
@@ -2300,14 +2271,12 @@ class DefaultTabManagerControllerTest {
         every { tab.active() } returns entry
         every { entry.url } returns url
         every { settings.enableHomepageAsNewTab } returns true
-        every { browserStore.state } returns
-            mockk {
-                every { tabs } returns listOf(testNormalTab, testHomeTab)
-                every { selectedTabId } returns testNormalTab.id
-            }
+        browserStore =
+            BrowserStore(BrowserState(tabs = listOf(testNormalTab, testHomeTab), selectedTabId = testNormalTab.id))
         fenixBrowserUseCases =
             FenixBrowserUseCases(
                 appStore = AppStore(initialState = AppState(mode = BrowsingMode.Normal)),
+                browserStore = BrowserStore(),
                 tabsUseCases = tabsUseCases,
                 loadUrlUseCase = loadUrlUseCase,
                 searchUseCases = searchUseCases,
@@ -2363,11 +2332,7 @@ class DefaultTabManagerControllerTest {
 
     @Test
     fun `GIVEN no tabs selected and the user is not in multi select mode WHEN the user long taps a tab THEN that tab will become selected`() {
-        every { browserStore.state } returns
-            mockk {
-                every { tabs } returns emptyList()
-                every { selectedTabId } returns null
-            }
+        browserStore = BrowserStore(BrowserState(tabs = emptyList(), selectedTabId = null))
         trayStore = TabsTrayStore()
         val controller = spyk(createController())
         val tab1 =
@@ -2528,10 +2493,14 @@ class DefaultTabManagerControllerTest {
 
     @Test
     fun `GIVEN no value is provided for inactive days WHEN forcing tabs as inactive THEN set their last active time 15 days ago and exit multi selection`() {
-        val controller = spyk(createController())
         every { trayStore.state.mode.selectedTabs } returns
             setOf(TabsTrayItem.Tab(tab = createTab(url = "https://mozilla.org")))
-        every { browserStore.state.selectedTabId } returns "test"
+        browserStore =
+            BrowserStore(
+                BrowserState(tabs = listOf(createTab(id = "test", url = "https://mozilla.org")), selectedTabId = "test")
+            )
+
+        val controller = spyk(createController())
 
         controller.handleForceSelectedTabsAsInactiveClicked()
 
@@ -2615,7 +2584,7 @@ class DefaultTabManagerControllerTest {
         val controller = spyk(createController())
         val tab = TabsTrayItem.Tab(tab = createTab(url = "", lastAccess = 0L, createdAt = 0L))
 
-        every { controller.handleTabDeletion(any(), any()) } just runs
+        every { controller.handleTabDeletion(any(), any(), any()) } just runs
 
         assertNull(TabsTray.closeInactiveTab.testGetValue())
 
@@ -2623,18 +2592,12 @@ class DefaultTabManagerControllerTest {
 
         assertNotNull(TabsTray.closeInactiveTab.testGetValue())
 
-        verify { controller.handleTabDeletion(tab, INACTIVE_TABS_FEATURE_NAME) }
+        verify { controller.handleTabDeletion(tab, INACTIVE_TABS_FEATURE_NAME, TabCloseType.TAP) }
     }
 
     @Test
     fun `WHEN all inactive tabs are closed THEN perform the deletion and report the telemetry event and show a Snackbar`() {
         var showSnackbarInvoked = false
-        val controller =
-            createController(
-                showUndoSnackbarForInactiveTab = {
-                    showSnackbarInvoked = true
-                }
-            )
         val inactiveTab: TabSessionState = mockk {
             every { lastAccess } returns maxActiveTime
             every { createdAt } returns 0
@@ -2645,11 +2608,14 @@ class DefaultTabManagerControllerTest {
                 }
         }
 
-        every { browserStore.state } returns
-            mockk {
-                every { tabs } returns listOf(inactiveTab)
-                every { selectedTabId } returns "24"
-            }
+        browserStore = BrowserStore(BrowserState(tabs = listOf(inactiveTab), selectedTabId = "24"))
+
+        val controller =
+            createController(
+                showUndoSnackbarForInactiveTab = {
+                    showSnackbarInvoked = true
+                }
+            )
 
         assertNull(TabsTray.closeAllInactiveTabs.testGetValue())
 
@@ -2663,15 +2629,12 @@ class DefaultTabManagerControllerTest {
     @Test
     fun `WHEN a tab is selected THEN report the metric, update the state, and open the browser`() {
         trayStore = TabsTrayStore()
-        val controller = spyk(createController())
         val tabData = createTab(url = "")
         val tab = TabsTrayItem.Tab(tab = tabData)
         val source = INACTIVE_TABS_FEATURE_NAME
-        every { browserStore.state } returns
-            mockk {
-                every { tabs } returns listOf(tabData, testNormalTab, testNormalTab)
-                every { selectedTabId } returns tab.id
-            }
+        browserStore = BrowserStore(BrowserState(tabs = listOf(tabData, testNormalTab), selectedTabId = tab.id))
+
+        val controller = spyk(createController())
 
         every { controller.handleNavigateToBrowser() } just runs
 
@@ -2692,15 +2655,12 @@ class DefaultTabManagerControllerTest {
     fun `GIVEN homepage as a new tab is enabled WHEN a homepage tab is selected THEN report the metric, update the state, and show the homepage`() {
         every { settings.enableHomepageAsNewTab } returns true
         trayStore = TabsTrayStore()
-        val controller = spyk(createController())
         val tabData = createTab(url = ABOUT_HOME_URL)
         val tab = TabsTrayItem.Tab(tab = tabData)
         val source = "Tab Manager"
-        every { browserStore.state } returns
-            mockk {
-                every { tabs } returns listOf(tabData, testNormalTab, testNormalTab)
-                every { selectedTabId } returns tab.id
-            }
+        browserStore = BrowserStore(BrowserState(tabs = listOf(tabData, testNormalTab), selectedTabId = tab.id))
+
+        val controller = spyk(createController())
 
         every { controller.handleNavigateToHome() } just runs
 
@@ -2720,15 +2680,12 @@ class DefaultTabManagerControllerTest {
     @Test
     fun `WHEN a tab is selected without a source THEN report the metric with an unknown source, update the state, and open the browser`() {
         trayStore = TabsTrayStore()
-        val controller = spyk(createController())
         val tabData = createTab(url = "")
         val tab = TabsTrayItem.Tab(tab = tabData)
         val sourceText = "unknown"
-        every { browserStore.state } returns
-            mockk {
-                every { tabs } returns listOf(tabData, testNormalTab, testNormalTab)
-                every { selectedTabId } returns tab.id
-            }
+        browserStore = BrowserStore(BrowserState(tabs = listOf(tabData, testNormalTab), selectedTabId = tab.id))
+
+        val controller = spyk(createController())
 
         every { controller.handleNavigateToBrowser() } just runs
 
@@ -2782,7 +2739,7 @@ class DefaultTabManagerControllerTest {
             )
 
         controller.handleTabSelected(currentTab, "source")
-        controller.handleTabDeletion(TabsTrayItem.Tab(tab = privateTabData))
+        controller.handleTabDeletion(TabsTrayItem.Tab(tab = privateTabData), tabCloseType = TabCloseType.TAP)
 
         assertTrue(showUndoSnackbarForTabInvoked)
         assertFalse(navigateToHomeAndDeleteSessionInvoked)
@@ -2851,68 +2808,6 @@ class DefaultTabManagerControllerTest {
 
         val snapshot = TabsTray.shareSelectedTabs.testGetValue()!!
         assertEquals("2", snapshot.single().extra?.getValue("tab_count"))
-    }
-
-    @Test
-    fun `GIVEN a tab group WHEN handleShareTabGroupClicked THEN report telemetry and invoke the share use case with the group's tabs`() {
-        val tab1 = createTab(url = "https://mozilla.org", title = "Mozilla")
-        val tab2 = createTab(url = "https://firefox.com", title = "Firefox")
-        val group =
-            createTabGroup(
-                title = "My group",
-                tabs = listOf(TabsTrayItem.Tab(tab = tab1), TabsTrayItem.Tab(tab = tab2)),
-            )
-        val thumbnailUri = "content://thumbnail".toUri()
-
-        createController()
-            .handleShareTabGroupClicked(
-                group = group,
-                dotColor = 0xFF2196F3.toInt(),
-                thumbnailUri = thumbnailUri,
-            )
-
-        verify {
-            shareUseCases.shareItems(
-                items =
-                    listOf(
-                        ShareData(
-                            url = tab1.content.url,
-                            title = tab1.content.title,
-                            private = tab1.content.private,
-                        ),
-                        ShareData(
-                            url = tab2.content.url,
-                            title = tab2.content.title,
-                            private = tab2.content.private,
-                        ),
-                    ),
-                source = ShareSource.TABS_TRAY,
-                isPrivate = false,
-                subject = "My group",
-                chooserActions = ShareSheetChooserAction.tabChooserActions,
-                thumbnailUri = thumbnailUri,
-                navigateToShareFragment = any(),
-            )
-        }
-
-        val snapshot = TabsTray.shareTabGroup.testGetValue()!!
-        assertEquals("2", snapshot.single().extra?.getValue("tab_count"))
-    }
-
-    @Test
-    fun `GIVEN one tab is selected WHEN the add selected tabs to collection button is clicked THEN report the telemetry and show the collections dialog`() {
-        val controller = spyk(createController())
-        every { controller.showCollectionsDialog(any()) } just runs
-
-        every { trayStore.state.mode.selectedTabs } returns
-            setOf(TabsTrayItem.Tab(tab = createTab(url = "https://mozilla.org")))
-        every { controller.showCollectionsDialog(any()) } answers {}
-
-        assertNull(TabsTray.saveToCollection.testGetValue())
-
-        controller.handleAddSelectedTabsToCollectionClicked()
-
-        assertNotNull(TabsTray.saveToCollection.testGetValue())
     }
 
     @Test
@@ -3087,19 +2982,21 @@ class DefaultTabManagerControllerTest {
 
     @Test
     fun `GIVEN 1 download is in progress in a normal tab WHEN close all normal tabs clicked THEN dismiss tab manager and navigate to home, where all normal tabs will be closed`() {
-        val tab: TabSessionState = mockk { every { content.private } returns false }
-        every { browserStore.state } returns
-            mockk {
-                every { tabs } returns listOf(tab)
-            }
-        every { browserStore.state.downloads } returns
-            mapOf(
-                "1" to
-                    DownloadState(
-                        "https://mozilla.org/download",
-                        private = false,
-                        status = DownloadState.Status.DOWNLOADING,
-                    )
+        val tab = createTab(url = "https://mozilla.org", private = false)
+        browserStore =
+            BrowserStore(
+                BrowserState(
+                    tabs = listOf(tab),
+                    downloads =
+                        mapOf(
+                            "1" to
+                                DownloadState(
+                                    "https://mozilla.org/download",
+                                    private = false,
+                                    status = DownloadState.Status.DOWNLOADING,
+                                )
+                        ),
+                )
             )
 
         val controller = spyk(createController())
@@ -3113,18 +3010,20 @@ class DefaultTabManagerControllerTest {
         every { settings.enableHomepageAsNewTab } returns true
         val normalTab = createTab(id = "1", url = "https://mozilla.org/download", private = false)
         val privateTab = createTab(id = "2", url = "https://mozilla.org", private = true)
-        every { browserStore.state } returns
-            BrowserState(
-                tabs = listOf(normalTab, privateTab),
-                downloads =
-                    mapOf(
-                        "1" to
-                            DownloadState(
-                                "https://mozilla.org/download",
-                                private = true,
-                                status = DownloadState.Status.DOWNLOADING,
-                            )
-                    ),
+        browserStore =
+            BrowserStore(
+                BrowserState(
+                    tabs = listOf(normalTab, privateTab),
+                    downloads =
+                        mapOf(
+                            "1" to
+                                DownloadState(
+                                    "https://mozilla.org/download",
+                                    private = true,
+                                    status = DownloadState.Status.DOWNLOADING,
+                                )
+                        ),
+                )
             )
 
         var undoSnackbarIsPrivate: Boolean? = null
@@ -3151,18 +3050,20 @@ class DefaultTabManagerControllerTest {
     fun `GIVEN 1 download is in progress in a private tab WHEN close all normal tabs clicked THEN dismiss tab manager and navigate to home, where all normal tabs will be removed`() {
         val privateTab = createTab(id = "1", url = "https://mozilla.org", private = true)
         val normalTab = createTab(id = "2", url = "https://mozilla.org", private = false)
-        every { browserStore.state } returns
-            mockk {
-                every { tabs } returns listOf(normalTab, privateTab)
-            }
-        every { browserStore.state.downloads } returns
-            mapOf(
-                "1" to
-                    DownloadState(
-                        "https://mozilla.org/download",
-                        private = true,
-                        status = DownloadState.Status.DOWNLOADING,
-                    )
+        browserStore =
+            BrowserStore(
+                BrowserState(
+                    tabs = listOf(normalTab, privateTab),
+                    downloads =
+                        mapOf(
+                            "1" to
+                                DownloadState(
+                                    "https://mozilla.org/download",
+                                    private = true,
+                                    status = DownloadState.Status.DOWNLOADING,
+                                )
+                        ),
+                )
             )
 
         val controller = spyk(createController())
@@ -3176,18 +3077,20 @@ class DefaultTabManagerControllerTest {
         every { settings.enableHomepageAsNewTab } returns true
         val privateTab = createTab(id = "1", url = "https://mozilla.org/download", private = true)
         val normalTab = createTab(id = "2", url = "https://mozilla.org", private = false)
-        every { browserStore.state } returns
-            BrowserState(
-                tabs = listOf(normalTab, privateTab),
-                downloads =
-                    mapOf(
-                        "1" to
-                            DownloadState(
-                                "https://mozilla.org/download",
-                                private = true,
-                                status = DownloadState.Status.DOWNLOADING,
-                            )
-                    ),
+        browserStore =
+            BrowserStore(
+                BrowserState(
+                    tabs = listOf(normalTab, privateTab),
+                    downloads =
+                        mapOf(
+                            "1" to
+                                DownloadState(
+                                    "https://mozilla.org/download",
+                                    private = true,
+                                    status = DownloadState.Status.DOWNLOADING,
+                                )
+                        ),
+                )
             )
 
         var undoSnackbarIsPrivate: Boolean? = null
@@ -3214,19 +3117,21 @@ class DefaultTabManagerControllerTest {
     @Test
     fun `GIVEN active private download WHEN onCloseAllTabsClicked is called for private tabs THEN showCancelledDownloadWarning is called`() {
         var showCancelledDownloadWarningInvoked = false
-        val tab: TabSessionState = mockk { every { content.private } returns true }
-        every { browserStore.state } returns
-            mockk {
-                every { tabs } returns listOf(tab)
-            }
-        every { browserStore.state.downloads } returns
-            mapOf(
-                "1" to
-                    DownloadState(
-                        "https://mozilla.org/download",
-                        private = true,
-                        status = DownloadState.Status.DOWNLOADING,
-                    )
+        val tab = createTab(url = "https://mozilla.org", private = true)
+        browserStore =
+            BrowserStore(
+                BrowserState(
+                    tabs = listOf(tab),
+                    downloads =
+                        mapOf(
+                            "1" to
+                                DownloadState(
+                                    "https://mozilla.org/download",
+                                    private = true,
+                                    status = DownloadState.Status.DOWNLOADING,
+                                )
+                        ),
+                )
             )
 
         createController(
@@ -3242,12 +3147,8 @@ class DefaultTabManagerControllerTest {
     @Test
     fun `GIVEN no active private download WHEN onCloseAllTabsClicked is called for private tabs THEN showCancelledDownloadWarning is not called`() {
         var showCancelledDownloadWarningInvoked = false
-        val tab: TabSessionState = mockk { every { content.private } returns true }
-        every { browserStore.state } returns
-            mockk {
-                every { tabs } returns listOf(tab)
-            }
-        every { browserStore.state.downloads } returns emptyMap()
+        val tab = createTab(url = "https://mozilla.org", private = true)
+        browserStore = BrowserStore(BrowserState(tabs = listOf(tab), downloads = emptyMap()))
 
         createController(
                 showCancelledDownloadWarning = { _, _, _ ->
@@ -3262,19 +3163,21 @@ class DefaultTabManagerControllerTest {
     @Test
     fun `GIVEN no active download WHEN onCloseAllTabsClicked is called for public tabs THEN showCancelledDownloadWarning is not called`() {
         var showCancelledDownloadWarningInvoked = false
-        val tab: TabSessionState = mockk { every { content.private } returns false }
-        every { browserStore.state } returns
-            mockk {
-                every { tabs } returns listOf(tab)
-            }
-        every { browserStore.state.downloads } returns
-            mapOf(
-                "1" to
-                    DownloadState(
-                        "https://mozilla.org/download",
-                        private = false,
-                        status = DownloadState.Status.DOWNLOADING,
-                    )
+        val tab = createTab(url = "https://mozilla.org", private = false)
+        browserStore =
+            BrowserStore(
+                BrowserState(
+                    tabs = listOf(tab),
+                    downloads =
+                        mapOf(
+                            "1" to
+                                DownloadState(
+                                    "https://mozilla.org/download",
+                                    private = false,
+                                    status = DownloadState.Status.DOWNLOADING,
+                                )
+                        ),
+                )
             )
 
         createController(
@@ -3290,12 +3193,8 @@ class DefaultTabManagerControllerTest {
     @Test
     fun `GIVEN active download WHEN onCloseAllTabsClicked is called for public tabs THEN showCancelledDownloadWarning is not called`() {
         var showCancelledDownloadWarningInvoked = false
-        val tab: TabSessionState = mockk { every { content.private } returns false }
-        every { browserStore.state } returns
-            mockk {
-                every { tabs } returns listOf(tab)
-            }
-        every { browserStore.state.downloads } returns emptyMap()
+        val tab = createTab(url = "https://mozilla.org", private = false)
+        browserStore = BrowserStore(BrowserState(tabs = listOf(tab), downloads = emptyMap()))
 
         createController(
                 showCancelledDownloadWarning = { _, _, _ ->
@@ -3311,11 +3210,8 @@ class DefaultTabManagerControllerTest {
     fun `GIVEN selected tab is home page WHEN navigation is called THEN user navigates to home`() {
         every { navController.currentDestination?.id } returns R.id.browserFragment
         every { navController.popBackStack(R.id.homeFragment, false) } returns false
-        every { browserStore.state } returns
-            mockk {
-                every { tabs } returns listOf(testNormalTab, testHomeTab)
-                every { selectedTabId } returns testHomeTab.id
-            }
+        browserStore =
+            BrowserStore(BrowserState(tabs = listOf(testNormalTab, testHomeTab), selectedTabId = testHomeTab.id))
 
         createController().handleNavigationRequested()
 
@@ -3326,11 +3222,8 @@ class DefaultTabManagerControllerTest {
     fun `GIVEN selected tab is not home page WHEN navigation is called THEN user navigates to browser`() {
         every { navController.currentDestination?.id } returns R.id.homeFragment
         every { navController.popBackStack(R.id.browserFragment, false) } returns false
-        every { browserStore.state } returns
-            mockk {
-                every { tabs } returns listOf(testNormalTab, testHomeTab)
-                every { selectedTabId } returns testNormalTab.id
-            }
+        browserStore =
+            BrowserStore(BrowserState(tabs = listOf(testNormalTab, testHomeTab), selectedTabId = testNormalTab.id))
 
         createController().handleNavigationRequested()
 
@@ -3344,10 +3237,13 @@ class DefaultTabManagerControllerTest {
                 every { id } returns R.id.tabManagementFragment
             }
         val currentSessionId = "test"
-        every { browserStore.state } returns
-            mockk {
-                every { selectedTabId } returns currentSessionId
-            }
+        browserStore =
+            BrowserStore(
+                BrowserState(
+                    tabs = listOf(createTab(id = currentSessionId, url = "https://mozilla.org")),
+                    selectedTabId = currentSessionId,
+                )
+            )
 
         createController().onPrivacyReportTapped()
 
@@ -3373,6 +3269,18 @@ class DefaultTabManagerControllerTest {
         )
     }
 
+    @Test
+    fun `WHEN the privacy report pill is removed THEN disable setting and record telemetry`() {
+        createController().onPrivacyReportRemoved()
+
+        verify { settings.showPrivacyReportInTabManager = false }
+        verify(exactly = 0) { settings.showPrivacyReportFeature = any() }
+        assertEquals(
+            TABS_TRAY_TELEMETRY_SOURCE,
+            TrackingProtection.privacyReportRemoved.testGetValue()?.last()?.extra?.get("source"),
+        )
+    }
+
     private fun makeBookmarkFolder(guid: String) =
         BookmarkNode(
             type = BookmarkNodeType.FOLDER,
@@ -3393,15 +3301,14 @@ class DefaultTabManagerControllerTest {
         showUndoSnackbarForSyncedTab: (CloseTabsUseCases.UndoableOperation) -> Unit = { _ -> },
         showUndoSnackbarForMultipleTabs: (Boolean, Int) -> Unit = { _, _ -> },
         showCancelledDownloadWarning: (Int, String?, String?) -> Unit = { _, _, _ -> },
-        showCollectionSnackbar: (Int, Boolean) -> Unit = { _, _ -> },
         showBookmarkSnackbar: (Int, String?) -> Unit = { _, _ -> },
     ): DefaultTabManagerController {
         return DefaultTabManagerController(
             accountManager = accountManager,
-            context = context,
             appStore = appStore,
             tabsTrayStore = trayStore,
             browserStore = browserStore,
+            tabDataCoordinator = tabDataCoordinator,
             settings = settings,
             browsingModeManager = browsingModeManager,
             navController = navController,
@@ -3414,14 +3321,12 @@ class DefaultTabManagerControllerTest {
             addBookmarkUseCase = addBookmarkUseCase,
             ioDispatcher = testDispatcher,
             mainDispatcher = testDispatcher,
-            collectionStorage = collectionStorage,
             showUndoSnackbarForTab = showUndoSnackbarForTab,
             showUndoSnackbarForInactiveTab = showUndoSnackbarForInactiveTab,
             showUndoSnackbarForSyncedTab = showUndoSnackbarForSyncedTab,
             showUndoSnackbarForMultipleTabs = showUndoSnackbarForMultipleTabs,
             showCancelledDownloadWarning = showCancelledDownloadWarning,
             showBookmarkSnackbar = showBookmarkSnackbar,
-            showCollectionSnackbar = showCollectionSnackbar,
         )
     }
 

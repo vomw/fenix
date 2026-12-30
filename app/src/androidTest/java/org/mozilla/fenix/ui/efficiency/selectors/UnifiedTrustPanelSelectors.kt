@@ -6,6 +6,8 @@ package org.mozilla.fenix.ui.efficiency.selectors
 
 import androidx.core.text.HtmlCompat
 import org.mozilla.fenix.R
+import org.mozilla.fenix.components.menu.MenuTestTag
+import org.mozilla.fenix.helpers.DataGenerationHelper.getPluralStringResource
 import org.mozilla.fenix.helpers.DataGenerationHelper.getStringResource
 import org.mozilla.fenix.helpers.TestHelper.appName
 import org.mozilla.fenix.helpers.TestHelper.shortAppName
@@ -17,7 +19,8 @@ import org.mozilla.fenix.ui.efficiency.helpers.SelectorStrategy
 
 object UnifiedTrustPanelSelectors : SelectorContainer {
     enum class Group : SelectorGroup {
-        CLEAR_COOKIES_AND_SITE_DATA_DIALOG
+        CLEAR_COOKIES_AND_SITE_DATA_DIALOG,
+        WEBSITE_PERMISSIONS,
     }
 
     val CLEAR_COOKIES_AND_SITE_DATA_BUTTON =
@@ -190,13 +193,6 @@ object UnifiedTrustPanelSelectors : SelectorContainer {
             description = "Connection: secure",
         )
 
-    val CONNECTION_VERIFIED_BY =
-        Selector(
-            strategy = SelectorStrategy.COMPOSE_BY_TEXT_SUBSTRING,
-            value = "Verified by",
-            description = "Connection: verified-by line",
-        )
-
     val CONNECTION_NOT_SECURE =
         Selector(
             strategy = SelectorStrategy.COMPOSE_BY_TEXT,
@@ -295,4 +291,114 @@ object UnifiedTrustPanelSelectors : SelectorContainer {
             value = getStringResource(R.string.enhanced_tracking_protection_blocked),
             description = "Category detail: Blocked header",
         )
+
+    val CATEGORY_DETAIL_SOCIAL_MEDIA_DESCRIPTION =
+        Selector(
+            strategy = SelectorStrategy.COMPOSE_BY_TEXT,
+            value = getStringResource(R.string.etp_social_media_trackers_description),
+            description = "Category detail: Social Media Trackers description",
+        )
+
+    val CATEGORY_DETAIL_CRYPTOMINERS_DESCRIPTION =
+        Selector(
+            strategy = SelectorStrategy.COMPOSE_BY_TEXT,
+            value = getStringResource(R.string.etp_cryptominers_description),
+            description = "Category detail: Cryptominers description",
+        )
+
+    val CATEGORY_DETAIL_FINGERPRINTERS_DESCRIPTION =
+        Selector(
+            strategy = SelectorStrategy.COMPOSE_BY_TEXT,
+            value = getStringResource(R.string.etp_known_fingerprinters_description),
+            description = "Category detail: Known Fingerprinters description",
+        )
+
+    val CATEGORY_DETAIL_TRACKING_CONTENT_DESCRIPTION =
+        Selector(
+            strategy = SelectorStrategy.COMPOSE_BY_TEXT,
+            value = getStringResource(R.string.etp_tracking_content_description),
+            description = "Category detail: Tracking Content description",
+        )
+
+    // SubmenuHeader title/host has no testTag or content-description; match the host text (shown in every state).
+    @Suppress("FunctionName")
+    fun SUBMENU_HEADER_SITE(host: String) =
+        Selector(
+            strategy = SelectorStrategy.COMPOSE_BY_TEXT_SUBSTRING,
+            value = host,
+            description = "Trackers sub-panel header site: $host",
+        )
+
+    // Count-prefixed plural Text ("N trackers blocked on this site"); match the count-free substring.
+    val TRACKERS_PANEL_BLOCKED_ON_SITE_HEADER =
+        Selector(
+            strategy = SelectorStrategy.COMPOSE_BY_TEXT_SUBSTRING,
+            value = "blocked on this site",
+            description = "Trackers panel: 'N trackers blocked on this site' header",
+        )
+
+    // Count-prefixed plural row that opens the protections dashboard ("N trackers blocked in the last 30 days"); match
+    // the substring.
+    val TRACKERS_BLOCKED_LAST_30_DAYS_ROW =
+        Selector(
+            strategy = SelectorStrategy.COMPOSE_BY_TEXT_SUBSTRING,
+            value = "blocked in the last 30 days",
+            description = "Trackers panel: 'N trackers blocked in the last 30 days' row (opens the dashboard)",
+        )
+
+    fun TRACKERS_PANEL_BLOCKED_ON_SITE_COUNT(count: Int) =
+        Selector(
+            strategy = SelectorStrategy.COMPOSE_BY_TEXT,
+            value =
+                getPluralStringResource(R.plurals.trackers_blocked_panel_total_num_trackers_blocked_2, count, count),
+            description = "Trackers panel: '$count trackers blocked on this site' header",
+        )
+
+    fun TRACKERS_BLOCKED_LAST_30_DAYS_COUNT(count: Int) =
+        Selector(
+            strategy = SelectorStrategy.COMPOSE_BY_TEXT,
+            value =
+                getPluralStringResource(
+                    R.plurals.trackers_blocked_panel_num_trackers_blocked_last_30_days,
+                    count,
+                    count,
+                ),
+            description = "Trackers panel: '$count trackers blocked in the last 30 days' row",
+        )
+
+    // The sub-panel back arrow (shared SubmenuHeader IconButton) has no visible text, so it carries a testTag.
+    val SUBMENU_BACK_BUTTON =
+        Selector(
+            strategy = SelectorStrategy.COMPOSE_BY_TAG,
+            value = MenuTestTag.SUBMENU_HEADER_BACK_BUTTON,
+            description = "Trackers sub-panel back arrow",
+        )
+
+    // ── Website permissions section ────────────────────────────────────────────
+    // Rendered only when the site has stored permission exceptions; the whole section (title included) is absent once
+    // the exceptions are cleared, which is how its absence stands in for "no exceptions remain".
+    val PERMISSIONS_SECTION_TITLE =
+        Selector(
+            strategy = SelectorStrategy.COMPOSE_BY_TEXT,
+            value = getStringResource(R.string.protection_panel_permissions_title),
+            description = "Unified trust panel Permissions section title",
+            groups = setOf(Group.WEBSITE_PERMISSIONS),
+        )
+
+    // Each permission row is a MenuItem whose child semantics are cleared and replaced by a single contentDescription
+    // of "<label> <state>" (e.g. "Camera Allowed"), so match the state-independent label as a substring.
+    private fun permissionRow(labelResId: Int, description: String) =
+        Selector(
+            strategy = SelectorStrategy.COMPOSE_BY_CONTENT_DESCRIPTION_SUBSTRING,
+            value = getStringResource(labelResId),
+            description = description,
+            groups = setOf(Group.WEBSITE_PERMISSIONS),
+        )
+
+    val CAMERA_PERMISSION_ROW = permissionRow(R.string.preference_phone_feature_camera, "Camera permission row")
+    val MICROPHONE_PERMISSION_ROW =
+        permissionRow(R.string.preference_phone_feature_microphone, "Microphone permission row")
+    val LOCATION_PERMISSION_ROW = permissionRow(R.string.preference_phone_feature_location, "Location permission row")
+    val NOTIFICATIONS_PERMISSION_ROW =
+        permissionRow(R.string.preference_phone_feature_notification, "Notifications permission row")
 }

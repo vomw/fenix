@@ -5,21 +5,15 @@
 package org.mozilla.fenix.home.topsites.controller
 
 import android.app.Activity
-import android.content.res.ColorStateList
-import android.view.LayoutInflater
-import android.widget.EditText
 import androidx.annotation.VisibleForTesting
-import androidx.appcompat.R as appcompatR
-import androidx.appcompat.app.AlertDialog
-import androidx.core.widget.addTextChangedListener
+import androidx.core.net.toUri
 import androidx.navigation.NavController
-import com.google.android.material.dialog.MaterialAlertDialogBuilder
-import com.google.android.material.textfield.TextInputEditText
-import com.google.android.material.textfield.TextInputLayout
 import java.lang.ref.WeakReference
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
+import mozilla.components.browser.state.search.SearchAccessPoint
 import mozilla.components.browser.state.search.SearchEngine
+import mozilla.components.browser.state.search.accessPoint
 import mozilla.components.browser.state.state.availableSearchEngines
 import mozilla.components.browser.state.state.searchEngines
 import mozilla.components.browser.state.state.selectedOrDefaultSearchEngine
@@ -29,15 +23,8 @@ import mozilla.components.feature.top.sites.DefaultTopSitesProvider
 import mozilla.components.feature.top.sites.TopSite
 import mozilla.components.feature.top.sites.TopSitesUseCases
 import mozilla.components.service.mars.MozAdsUseCases
-import mozilla.components.support.ktx.android.content.getColorFromAttr
-import mozilla.components.support.ktx.android.view.showKeyboard
-import mozilla.components.support.ktx.kotlin.isUrl
-import mozilla.components.support.ktx.kotlin.toNormalizedUrl
-import mozilla.components.ui.icons.R as iconsR
-import mozilla.components.ui.widgets.withCenterAlignedButtons
 import mozilla.telemetry.glean.private.NoExtras
 import org.mozilla.fenix.GleanMetrics.Pings
-import org.mozilla.fenix.GleanMetrics.ShortcutsLibrary
 import org.mozilla.fenix.GleanMetrics.TopSites
 import org.mozilla.fenix.R
 import org.mozilla.fenix.browser.browsingmode.BrowsingMode
@@ -47,12 +34,9 @@ import org.mozilla.fenix.components.appstate.AppAction.ShortcutAction
 import org.mozilla.fenix.components.metrics.MetricsUtils
 import org.mozilla.fenix.components.usecases.FenixBrowserUseCases
 import org.mozilla.fenix.ext.components
-import org.mozilla.fenix.ext.nav
-import org.mozilla.fenix.home.HomeFragmentDirections
 import org.mozilla.fenix.home.blocklist.hasSameBlocklistEntryAs
 import org.mozilla.fenix.home.topsites.AddShortcutEntryPoint
 import org.mozilla.fenix.home.topsites.AddShortcutSource
-import org.mozilla.fenix.home.topsites.ShortcutsFragmentDirections
 import org.mozilla.fenix.home.topsites.interactor.TopSiteInteractor
 import org.mozilla.fenix.settings.SupportUtils
 import org.mozilla.fenix.utils.Settings
@@ -62,8 +46,7 @@ import org.mozilla.fenix.utils.Settings
  * events.
  */
 enum class TopSitesSource(val sourceName: String) {
-    HOMEPAGE("homepage"),
-    SHORTCUTS_LIBRARY("shortcuts_library"),
+    HOMEPAGE("homepage")
 }
 
 /** An interface that handles the view manipulation of the top sites triggered by the Interactor. */
@@ -71,8 +54,8 @@ interface TopSiteController {
     /** @see [TopSiteInteractor.onOpenInPrivateTabClicked] */
     fun handleOpenInPrivateTabClicked(topSite: TopSite)
 
-    /** @see [TopSiteInteractor.onEditTopSiteClicked] */
-    fun handleEditTopSiteClicked(topSite: TopSite)
+    /** @see [TopSiteInteractor.onSaveTopSite] */
+    fun handleSaveTopSite(topSite: TopSite, title: String, url: String)
 
     /** @see [TopSiteInteractor.onRemoveTopSiteClicked] */
     fun handleRemoveTopSiteClicked(topSite: TopSite)
@@ -92,14 +75,8 @@ interface TopSiteController {
     /** @see [TopSiteInteractor.onTopSiteLongClicked] */
     fun handleTopSiteLongClicked(topSite: TopSite)
 
-    /** @see [TopSiteInteractor.onShowAllTopSitesClicked] */
-    fun handleShowAllTopSitesClicked()
-
     /** @see [TopSiteInteractor.onExpandToggleClicked] */
     fun handleExpandToggleClicked(isExpanded: Boolean)
-
-    /** @see [TopSiteInteractor.onShortcutsLibraryViewed] */
-    fun handleShortcutsLibraryViewed()
 
     /** @see [TopSiteInteractor.onSaveShortcut] */
     fun handleSaveShortcut(
@@ -143,11 +120,7 @@ class DefaultTopSiteController(
 
         appStore.dispatch(AppAction.BrowsingModeManagerModeChanged(BrowsingMode.Private))
 
-        if (navController.currentDestination?.id == R.id.shortcutsFragment) {
-            navController.navigate(ShortcutsFragmentDirections.actionShortcutsFragmentToBrowserFragment())
-        } else {
-            navController.navigate(R.id.browserFragment)
-        }
+        navController.navigate(R.id.browserFragment)
 
         fenixBrowserUseCases.loadUrlOrSearch(
             searchTermOrURL = topSite.url,
@@ -156,80 +129,43 @@ class DefaultTopSiteController(
         )
     }
 
-    override fun handleEditTopSiteClicked(topSite: TopSite) {
-        activity.let {
-            val customLayout = LayoutInflater.from(it).inflate(R.layout.top_sites_edit_dialog, null)
-            val titleEditText = customLayout.findViewById<EditText>(R.id.top_site_title)
-            val urlEditText = customLayout.findViewById<TextInputEditText>(R.id.top_site_url)
-            val urlLayout = customLayout.findViewById<TextInputLayout>(R.id.top_site_url_layout)
-
-            titleEditText.setText(topSite.title)
-            urlEditText.setText(topSite.url)
-
-            MaterialAlertDialogBuilder(it)
-                .apply {
-                    setTitle(R.string.top_sites_edit_dialog_title)
-                    setView(customLayout)
-                    setPositiveButton(R.string.top_sites_edit_dialog_save) { _, _ -> }
-                    setNegativeButton(R.string.top_sites_rename_dialog_cancel) { dialog, _ ->
-                        dialog.cancel()
-                    }
-                }
-                .show()
-                .withCenterAlignedButtons()
-                .also { dialog ->
-                    dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
-                        val urlText = urlEditText.text.toString()
-
-                        if (urlText.isUrl()) {
-                            viewLifecycleScope.launch {
-                                updateTopSite(
-                                    topSite = topSite,
-                                    title = titleEditText.text.toString(),
-                                    url = urlText.toNormalizedUrl(),
-                                )
-                            }
-
-                            dialog.dismiss()
-                        } else {
-                            val criticalColor =
-                                ColorStateList.valueOf(activity.getColorFromAttr(appcompatR.attr.colorError))
-                            urlLayout.setErrorIconTintList(criticalColor)
-                            urlLayout.setErrorTextColor(criticalColor)
-                            urlLayout.boxStrokeErrorColor = criticalColor
-
-                            urlLayout.error = activity.resources.getString(R.string.top_sites_edit_dialog_url_error)
-
-                            urlLayout.setErrorIconDrawable(iconsR.drawable.mozac_ic_warning_fill_24)
-                        }
-                    }
-
-                    urlEditText.addTextChangedListener {
-                        urlLayout.error = null
-                        urlLayout.errorIconDrawable = null
-                    }
-
-                    titleEditText.setSelection(0, titleEditText.text.length)
-                    titleEditText.showKeyboard()
-                }
+    override fun handleSaveTopSite(topSite: TopSite, title: String, url: String) {
+        viewLifecycleScope.launch {
+            updateTopSite(
+                topSite = topSite,
+                title = title,
+                url = url,
+            )
         }
     }
 
     @VisibleForTesting
     internal suspend fun updateTopSite(topSite: TopSite, title: String, url: String) {
-        if (topSite is TopSite.Frecent) {
-            topSitesUseCases.addPinnedSites(
-                title = title,
-                url = url,
-            )
+        when (topSite) {
+            is TopSite.Frecent -> {
+                topSitesUseCases.addPinnedSites(
+                    title = title,
+                    url = url,
+                )
 
-            appStore.dispatch(ShortcutAction.FrecencyTopSitePromoted)
-        } else {
-            topSitesUseCases.updateTopSites(
-                topSite = topSite,
-                title = title,
-                url = url,
-            )
+                appStore.dispatch(ShortcutAction.FrecencyTopSitePromoted(url = url))
+            }
+
+            is TopSite.Default -> {
+                topSitesUseCases.addPinnedSites(
+                    title = title,
+                    url = url,
+                )
+
+                appStore.dispatch(ShortcutAction.DefaultTopSitePromoted(url = url))
+            }
+
+            else ->
+                topSitesUseCases.updateTopSites(
+                    topSite = topSite,
+                    title = title,
+                    url = url,
+                )
         }
     }
 
@@ -254,7 +190,9 @@ class DefaultTopSiteController(
 
     override fun handleSelectTopSite(topSite: TopSite, position: Int) {
         when (topSite) {
-            is TopSite.Default -> TopSites.openDefault.record(TopSites.OpenDefaultExtra(source = source.sourceName))
+            is TopSite.Default,
+            is TopSite.DefaultPinned ->
+                TopSites.openDefault.record(TopSites.OpenDefaultExtra(source = source.sourceName))
             is TopSite.Frecent -> TopSites.openFrecency.record(TopSites.OpenFrecencyExtra(source = source.sourceName))
             is TopSite.Pinned -> TopSites.openPinned.record(TopSites.OpenPinnedExtra(source = source.sourceName))
             is TopSite.Provided -> {
@@ -289,6 +227,8 @@ class DefaultTopSiteController(
                 )
             }
 
+        // The top site is navigated to rather than searched for, and appendSearchAttributionToUrlIfNeeded has already
+        // put the access point's partner code in the URL, so no access point is passed here.
         if (settings.enableHomepageAsNewTab) {
             fenixBrowserUseCases.loadUrlOrSearch(
                 searchTermOrURL = appendSearchAttributionToUrlIfNeeded(topSite.url),
@@ -319,11 +259,7 @@ class DefaultTopSiteController(
             }
         }
 
-        if (navController.currentDestination?.id == R.id.shortcutsFragment) {
-            navController.navigate(ShortcutsFragmentDirections.actionShortcutsFragmentToBrowserFragment())
-        } else {
-            navController.navigate(R.id.browserFragment)
-        }
+        navController.navigate(R.id.browserFragment)
     }
 
     @VisibleForTesting
@@ -335,7 +271,7 @@ class DefaultTopSiteController(
             )
         )
 
-        topSite.id?.let { TopSites.contileTileId.set(it) }
+        topSite.id?.let { TopSites.contileTileId.set(it.toULong()) }
         topSite.title?.let { TopSites.contileAdvertiser.set(it.lowercase()) }
 
         Pings.topsitesImpression.submit()
@@ -351,7 +287,7 @@ class DefaultTopSiteController(
             )
         )
 
-        topSite.id?.let { TopSites.contileTileId.set(it) }
+        topSite.id?.let { TopSites.contileTileId.set(it.toULong()) }
         topSite.title?.let { TopSites.contileAdvertiser.set(it.lowercase()) }
 
         Pings.topsitesImpression.submit()
@@ -377,11 +313,7 @@ class DefaultTopSiteController(
     override fun handleSponsorPrivacyClicked() {
         TopSites.contileSponsorsAndPrivacy.record(TopSites.ContileSponsorsAndPrivacyExtra(source = source.sourceName))
 
-        if (navController.currentDestination?.id == R.id.shortcutsFragment) {
-            navController.navigate(ShortcutsFragmentDirections.actionShortcutsFragmentToBrowserFragment())
-        } else {
-            navController.navigate(R.id.browserFragment)
-        }
+        navController.navigate(R.id.browserFragment)
 
         fenixBrowserUseCases.loadUrlOrSearch(
             searchTermOrURL = SupportUtils.getGenericSumoURLForTopic(SupportUtils.SumoTopic.SPONSOR_PRIVACY),
@@ -394,23 +326,14 @@ class DefaultTopSiteController(
         TopSites.longPress.record(TopSites.LongPressExtra(type = topSite.type, source = source.sourceName))
     }
 
-    override fun handleShowAllTopSitesClicked() {
-        navController.nav(
-            R.id.homeFragment,
-            HomeFragmentDirections.actionHomeFragmentToShortcutsFragment(),
-        )
-    }
-
     override fun handleExpandToggleClicked(isExpanded: Boolean) {
+        settings.topSitesExpanded = isExpanded
+
         if (isExpanded) {
             TopSites.showMore.record(NoExtras())
         } else {
             TopSites.showLess.record(NoExtras())
         }
-    }
-
-    override fun handleShortcutsLibraryViewed() {
-        ShortcutsLibrary.viewed.record(NoExtras())
     }
 
     override fun handleSaveShortcut(
@@ -419,7 +342,7 @@ class DefaultTopSiteController(
         source: AddShortcutSource,
         entryPoint: AddShortcutEntryPoint,
     ) {
-        appStore.dispatch(ShortcutAction.ShortcutAdded(source = source, entryPoint = entryPoint))
+        appStore.dispatch(ShortcutAction.ShortcutAdded(url = url, source = source, entryPoint = entryPoint))
 
         viewLifecycleScope.launch {
             topSitesUseCases.addPinnedSites(
@@ -429,22 +352,52 @@ class DefaultTopSiteController(
         }
     }
 
-    /** Append a search attribution query to any provided search engine URL based on the user's current region. */
+    /**
+     * Returns the URL to open for [url], carrying the search attribution the Google top site needs.
+     *
+     * The partner code comes from the `topsite` access point of the matching engine when the configuration defines one.
+     * Otherwise the hardcoded per-region URLs are used, which is the case for every engine from search-config-v2.
+     */
     private fun appendSearchAttributionToUrlIfNeeded(url: String): String {
-        if (url == SupportUtils.GOOGLE_URL) {
-            store.state.search.region?.let { region ->
-                return when (region.current) {
-                    "US" -> SupportUtils.GOOGLE_US_URL
-                    else -> SupportUtils.GOOGLE_XX_URL
-                }
+        if (url != SupportUtils.GOOGLE_URL) {
+            return url
+        }
+
+        getAvailableSearchEngines()
+            .firstOrNull { engine -> engine.resultUrls.any { it.startsWith(SupportUtils.GOOGLE_URL) } }
+            ?.accessPoint(SearchAccessPoint.TOPSITE)
+            ?.partnerCode
+            ?.let {
+                return googleTopSiteUrl(partnerCode = it)
+            }
+
+        store.state.search.region?.let { region ->
+            return when (region.current) {
+                "US" -> SupportUtils.GOOGLE_US_URL
+                else -> SupportUtils.GOOGLE_XX_URL
             }
         }
 
         return url
     }
 
+    private fun googleTopSiteUrl(partnerCode: String): String =
+        GOOGLE_TOP_SITE_BASE_URL.toUri()
+            .buildUpon()
+            .appendQueryParameter(GOOGLE_TOP_SITE_PARTNER_CODE_PARAM, partnerCode)
+            .appendQueryParameter(TOP_SITE_CHANNEL_PARAM, TOP_SITE_CHANNEL_VALUE)
+            .build()
+            .toString()
+
     @VisibleForTesting
     internal fun getAvailableSearchEngines() =
         activity.components.core.store.state.search.searchEngines +
             activity.components.core.store.state.search.availableSearchEngines
 }
+
+// The Google top site is a homepage URL rather than a search URL, so it is assembled here. Only the partner code comes
+// from the search configuration; the channel has no equivalent there.
+private const val GOOGLE_TOP_SITE_BASE_URL = "https://www.google.com/webhp"
+private const val GOOGLE_TOP_SITE_PARTNER_CODE_PARAM = "client"
+private const val TOP_SITE_CHANNEL_PARAM = "channel"
+private const val TOP_SITE_CHANNEL_VALUE = "ts"

@@ -4,7 +4,6 @@
 
 package org.mozilla.fenix.ext
 
-import io.mockk.every
 import io.mockk.mockk
 import kotlin.collections.listOf
 import mozilla.components.browser.state.state.BrowserState
@@ -20,7 +19,6 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.mozilla.fenix.home.recenttabs.RecentTab
-import org.mozilla.fenix.utils.Settings
 import org.mozilla.fenix.utils.Stories.markAsOpenedFromStoriesScreen
 import org.robolectric.RobolectricTestRunner
 
@@ -315,7 +313,7 @@ class BrowserStateTest {
                 selectedTabId = "1",
             )
 
-        assertNull(browserState.lastOpenedNormalTab)
+        assertNull(browserState.lastOpenedNormalTab())
     }
 
     @Test
@@ -329,7 +327,7 @@ class BrowserStateTest {
                 selectedTabId = "3",
             )
 
-        assertEquals(normalTab2, browserState.lastOpenedNormalTab)
+        assertEquals(normalTab2, browserState.lastOpenedNormalTab())
     }
 
     @Test
@@ -342,7 +340,54 @@ class BrowserStateTest {
                 selectedTabId = "1",
             )
 
-        assertEquals(normalTab1, browserState.lastOpenedNormalTab)
+        assertEquals(normalTab1, browserState.lastOpenedNormalTab())
+    }
+
+    @Test
+    fun `GIVEN no selected tab and the last accessed tab is excluded WHEN lastOpenedNormalTab is called THEN return the last accessed tab that is not excluded`() {
+        val olderTab = createTab(url = "url0", id = "0", lastAccess = 0)
+        val normalTab = createTab(url = "url1", id = "1", lastAccess = 1)
+        val excludedTab = createTab(url = "url2", id = "2", lastAccess = 2)
+        val browserState = BrowserState(tabs = listOf(olderTab, normalTab, excludedTab))
+
+        assertEquals(normalTab, browserState.lastOpenedNormalTab(excludedTabIds = setOf(excludedTab.id)))
+    }
+
+    @Test
+    fun `GIVEN the selected tab is a homepage tab and the last accessed tab is excluded WHEN lastOpenedNormalTab is called THEN return the last accessed tab that is not excluded`() {
+        val homepageTab = createTab(url = ABOUT_HOME_URL, id = "1", lastAccess = 3)
+        val olderTab = createTab(url = "url0", id = "0", lastAccess = 0)
+        val normalTab = createTab(url = "url2", id = "2", lastAccess = 1)
+        val excludedTab = createTab(url = "url3", id = "3", lastAccess = 2)
+        val browserState =
+            BrowserState(
+                tabs = listOf(homepageTab, olderTab, normalTab, excludedTab),
+                selectedTabId = homepageTab.id,
+            )
+
+        assertEquals(normalTab, browserState.lastOpenedNormalTab(excludedTabIds = setOf(excludedTab.id)))
+    }
+
+    @Test
+    fun `GIVEN the selected tab is excluded WHEN lastOpenedNormalTab is called THEN return the last accessed tab that is not excluded`() {
+        val olderTab = createTab(url = "url0", id = "0", lastAccess = 0)
+        val normalTab = createTab(url = "url1", id = "1", lastAccess = 1)
+        val excludedTab = createTab(url = "url2", id = "2", lastAccess = 2)
+        val browserState =
+            BrowserState(
+                tabs = listOf(olderTab, normalTab, excludedTab),
+                selectedTabId = excludedTab.id,
+            )
+
+        assertEquals(normalTab, browserState.lastOpenedNormalTab(excludedTabIds = setOf(excludedTab.id)))
+    }
+
+    @Test
+    fun `GIVEN only excluded tabs WHEN asRecentTabs is called THEN return an empty list`() {
+        val excludedTab = createTab(url = "url1", id = "1")
+        val browserState = BrowserState(tabs = listOf(excludedTab))
+
+        assertTrue(browserState.asRecentTabs(excludedTabIds = setOf(excludedTab.id)).isEmpty())
     }
 
     @Test
@@ -412,11 +457,7 @@ class BrowserStateTest {
                         privateTab4,
                     )
             )
-        val settings: Settings = mockk {
-            every { inactiveTabsAreEnabled } returns false
-        }
-
-        val result = browserState.actualInactiveTabs(settings)
+        val result = browserState.actualInactiveTabs(inactiveTabsEnabled = false)
 
         assertTrue(result.isEmpty())
     }
@@ -451,11 +492,7 @@ class BrowserStateTest {
                         privateTab4,
                     )
             )
-        val settings: Settings = mockk {
-            every { inactiveTabsAreEnabled } returns true
-        }
-
-        val result = browserState.actualInactiveTabs(settings)
+        val result = browserState.actualInactiveTabs(inactiveTabsEnabled = true)
 
         assertEquals(2, result.size)
         assertTrue(result.containsAll(listOf(normalTab1, normalTab3)))
@@ -473,11 +510,7 @@ class BrowserStateTest {
         val privateTab2 = createTab(url = "url6", id = "privateTab2", private = true, lastAccess = 0L, createdAt = 0L)
         val browserState =
             BrowserState(tabs = listOf(normalTab1, normalTab2, normalTab3, normalTab4, privateTab1, privateTab2))
-        val settings: Settings = mockk {
-            every { inactiveTabsAreEnabled } returns false
-        }
-
-        val (activeTabs, inactiveTabs) = browserState.partitionNormalTabsByActiveTime(settings)
+        val (activeTabs, inactiveTabs) = browserState.partitionNormalTabsByActiveTime(inactiveTabsEnabled = false)
 
         assertEquals(listOf(normalTab1, normalTab2, normalTab3, normalTab4), activeTabs)
         assertEquals(emptyList<TabSessionState>(), inactiveTabs)
@@ -495,11 +528,7 @@ class BrowserStateTest {
         val privateTab2 = createTab(url = "url6", id = "privateTab2", private = true, lastAccess = 0L, createdAt = 0L)
         val browserState =
             BrowserState(tabs = listOf(normalTab1, normalTab2, inactiveTab1, inactiveTab2, privateTab1, privateTab2))
-        val settings: Settings = mockk {
-            every { inactiveTabsAreEnabled } returns true
-        }
-
-        val (activeTabs, inactiveTabs) = browserState.partitionNormalTabsByActiveTime(settings)
+        val (activeTabs, inactiveTabs) = browserState.partitionNormalTabsByActiveTime(inactiveTabsEnabled = true)
 
         assertEquals(listOf(normalTab1, normalTab2), activeTabs)
         assertEquals(listOf(inactiveTab1, inactiveTab2), inactiveTabs)

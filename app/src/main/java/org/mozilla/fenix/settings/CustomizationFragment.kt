@@ -11,6 +11,7 @@ import android.os.Build.VERSION.SDK_INT
 import android.os.Bundle
 import android.view.View
 import androidx.appcompat.app.AppCompatDelegate
+import androidx.core.view.doOnLayout
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
@@ -18,7 +19,9 @@ import androidx.navigation.fragment.navArgs
 import androidx.preference.Preference
 import androidx.preference.PreferenceCategory
 import androidx.preference.PreferenceFragmentCompat
+import androidx.preference.PreferenceGroup
 import androidx.preference.SwitchPreferenceCompat
+import androidx.recyclerview.widget.RecyclerView
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
@@ -26,6 +29,7 @@ import mozilla.components.feature.summarize.settings.SummarizationSettings
 import org.mozilla.fenix.FeatureFlags
 import org.mozilla.fenix.GleanMetrics.AppTheme
 import org.mozilla.fenix.GleanMetrics.CustomizationSettings
+import org.mozilla.fenix.GleanMetrics.CustomizeMenu
 import org.mozilla.fenix.GleanMetrics.PullToRefreshInBrowser
 import org.mozilla.fenix.GleanMetrics.ToolbarSettings
 import org.mozilla.fenix.R
@@ -56,6 +60,8 @@ class CustomizationFragment : PreferenceFragmentCompat(), SystemInsetsPaddedFrag
     private lateinit var radioHomepageSearchTop: RadioButtonPreference
     private val args by navArgs<CustomizationFragmentArgs>()
 
+    private var isOledThemeApplied = false
+
     // Cached reactive feature state used when (re)building preferences.
     // Defaults match the DataStore defaults (summarization off, translations on)
     private var dynamicFeaturesStatus =
@@ -69,11 +75,20 @@ class CustomizationFragment : PreferenceFragmentCompat(), SystemInsetsPaddedFrag
     override fun onCreatePreferences(savedInstanceState: Bundle?, rootKey: String?) {
         setPreferencesFromResource(R.xml.customization_preferences, rootKey)
 
+        isOledThemeApplied = requireComponents.settings.shouldUseOledTheme
+
         setupPreferences(dynamicFeaturesStatus)
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        focusedPreferenceKey()?.let { outState.putString(STATE_FOCUSED_PREFERENCE_KEY, it) }
     }
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
+
+        savedInstanceState?.getString(STATE_FOCUSED_PREFERENCE_KEY)?.let { restoreFocus(it) }
 
         viewLifecycleOwner.lifecycleScope.launch {
             viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.CREATED) {
@@ -106,6 +121,39 @@ class CustomizationFragment : PreferenceFragmentCompat(), SystemInsetsPaddedFrag
         showToolbar(getString(R.string.preferences_customize))
         args.preferenceToScrollTo?.let {
             scrollToPreferenceWithHighlight(it)
+            requireArguments().putAll(args.copy(preferenceToScrollTo = null).toBundle())
+        }
+    }
+
+    private fun focusedPreferenceKey(): String? {
+        val focused = view?.findFocus() ?: return null
+        val position = listView.findContainingViewHolder(focused)?.bindingAdapterPosition ?: return null
+        if (position == RecyclerView.NO_POSITION) return null
+        val callback = listView.adapter as? PreferenceGroup.PreferencePositionCallback ?: return null
+        return preferenceScreen
+            .allPreferences()
+            .firstOrNull {
+                callback.getPreferenceAdapterPosition(it) == position
+            }
+            ?.key
+    }
+
+    private fun PreferenceGroup.allPreferences(): Sequence<Preference> = sequence {
+        for (i in 0 until preferenceCount) {
+            val preference = getPreference(i)
+            yield(preference)
+            if (preference is PreferenceGroup) yieldAll(preference.allPreferences())
+        }
+    }
+
+    private fun restoreFocus(key: String) {
+        val list = listView
+        list.doOnLayout {
+            val callback = list.adapter as? PreferenceGroup.PreferencePositionCallback
+            val position = callback?.getPreferenceAdapterPosition(key) ?: RecyclerView.NO_POSITION
+            if (position != RecyclerView.NO_POSITION) {
+                list.findViewHolderForAdapterPosition(position)?.itemView?.requestFocus()
+            }
         }
     }
 
@@ -256,12 +304,10 @@ class CustomizationFragment : PreferenceFragmentCompat(), SystemInsetsPaddedFrag
     }
 
     private fun bindDarkestTheme() {
-        val settings = requireComponents.settings
         radioDarkestTheme = requirePreference(R.string.pref_key_oled_theme)
-        radioDarkestTheme.isVisible = settings.enableOledTheme
         radioDarkestTheme.onClickListener {
             AppTheme.oledThemeSelected.record(AppTheme.OledThemeSelectedExtra("SETTINGS"))
-            setNewTheme(AppCompatDelegate.MODE_NIGHT_YES)
+            setNewTheme(AppCompatDelegate.MODE_NIGHT_YES, useOledTheme = true)
         }
     }
 
@@ -274,8 +320,12 @@ class CustomizationFragment : PreferenceFragmentCompat(), SystemInsetsPaddedFrag
         }
     }
 
-    private fun setNewTheme(mode: Int) {
-        if (AppCompatDelegate.getDefaultNightMode() == mode) return
+    private fun setNewTheme(mode: Int, useOledTheme: Boolean = false) {
+        // Avoid recreating the activity if the selected theme is already applied. Dark and Darkest both use
+        // MODE_NIGHT_YES, so switching between them leaves the night mode unchanged.
+        if (AppCompatDelegate.getDefaultNightMode() == mode && isOledThemeApplied == useOledTheme) return
+
+        isOledThemeApplied = useOledTheme
         AppCompatDelegate.setDefaultNightMode(mode)
         activity?.recreate()
         with(requireComponents.core) {
@@ -320,8 +370,7 @@ class CustomizationFragment : PreferenceFragmentCompat(), SystemInsetsPaddedFrag
     }
 
     private fun updateHomepageSearchPositionVisibility() {
-        val settings = requireComponents.settings
-        val isVisible = settings.enableHomepageCustomization && settings.toolbarPosition == ToolbarPosition.TOP
+        val isVisible = requireComponents.settings.toolbarPosition == ToolbarPosition.TOP
 
         requirePreference<Preference>(R.string.pref_key_homepage_search_location_header).isVisible = isVisible
         radioHomepageSearchMiddle.isVisible = isVisible
@@ -413,7 +462,7 @@ class CustomizationFragment : PreferenceFragmentCompat(), SystemInsetsPaddedFrag
             onPreferenceChangeListener = SharedPreferenceUpdater()
         }
         requirePreference<SwitchPreferenceCompat>(R.string.pref_key_shake_gesture_enabled).apply {
-            isVisible = context.components.settings.shakeToSummarizeFeatureFlagEnabled && isSummarizationEnabled
+            isVisible = isSummarizationEnabled
             isChecked = isSummarizationGestureEnabled
             onPreferenceChangeListener = { _, newValue ->
                 val updatedValue = (newValue as? Boolean) ?: false
@@ -439,10 +488,10 @@ class CustomizationFragment : PreferenceFragmentCompat(), SystemInsetsPaddedFrag
                 CustomizationSettings.dynamicToolbar.set(requireComponents.settings.isDynamicToolbarEnabled)
             }
             resources.getString(R.string.pref_key_customize_menu) -> {
+                CustomizeMenu.launched.record(CustomizeMenu.LaunchedExtra(source = "settings"))
                 nav(
                     id = R.id.customizationFragment,
-                    directions =
-                        CustomizationFragmentDirections.actionCustomizationFragmentToFenixCustomizeMenuFragment(),
+                    directions = CustomizationFragmentDirections.actionCustomizationFragmentToCustomizeMenuFragment(),
                 )
             }
         }
@@ -456,6 +505,8 @@ class CustomizationFragment : PreferenceFragmentCompat(), SystemInsetsPaddedFrag
     }
 
     companion object {
+        private const val STATE_FOCUSED_PREFERENCE_KEY = "focused_preference_key"
+
         // Used to send telemetry data about toolbar position changes
         enum class Position {
             TOP,

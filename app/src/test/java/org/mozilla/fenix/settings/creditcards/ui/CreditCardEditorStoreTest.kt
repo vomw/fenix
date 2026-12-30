@@ -17,6 +17,7 @@ import mozilla.components.support.test.robolectric.testContext
 import mozilla.components.support.utils.CreditCardNetworkType
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -124,6 +125,7 @@ class CreditCardEditorStoreTest {
                     expiryMonth = 1,
                     expiryYear = 2026L,
                     cardType = "mastercard",
+                    cardCvv = null,
                 ),
                 updatedCardFields,
             )
@@ -158,6 +160,7 @@ class CreditCardEditorStoreTest {
                     expiryMonth = 1,
                     expiryYear = 2026L,
                     cardType = "mastercard",
+                    cardCvv = null,
                 ),
                 creditCardsStorage.newAddedCard,
             )
@@ -178,7 +181,7 @@ class CreditCardEditorStoreTest {
 
             assertTrue(
                 "Expected that an error is shown on the card number field",
-                store.state.showCardNumberError,
+                CreditCardEditorError.CardNumber in store.state.errors,
             )
         }
 
@@ -196,7 +199,7 @@ class CreditCardEditorStoreTest {
 
             assertTrue(
                 "Expected that an error is shown on the card number field",
-                store.state.showCardNumberError,
+                CreditCardEditorError.CardNumber in store.state.errors,
             )
         }
 
@@ -214,7 +217,7 @@ class CreditCardEditorStoreTest {
 
             assertTrue(
                 "Expected that an error is shown on the name field",
-                store.state.showNameOnCardError,
+                CreditCardEditorError.NameOnCard in store.state.errors,
             )
         }
 
@@ -280,9 +283,7 @@ class CreditCardEditorStoreTest {
                 CreditCardEditorState(
                     guid = "",
                     cardNumber = "",
-                    showCardNumberError = false,
                     nameOnCard = "",
-                    showNameOnCardError = false,
                     expiryMonths = listOf("January", "February"),
                     selectedExpiryMonthIndex = 0,
                     expiryYears = listOf("2025", "2026"),
@@ -314,6 +315,7 @@ class CreditCardEditorStoreTest {
                     timeLastUsed = 1L,
                     timeLastModified = 1L,
                     timesUsed = 1L,
+                    cardCvv = null,
                 )
 
             val store = makeStore(state = CreditCardEditorState.Default, scope = this)
@@ -326,9 +328,7 @@ class CreditCardEditorStoreTest {
                 CreditCardEditorState(
                     guid = "id",
                     cardNumber = expectedPlainCardNumber,
-                    showCardNumberError = false,
                     nameOnCard = "Banana Apple",
-                    showNameOnCardError = false,
                     expiryMonths = listOf("January", "February", "March"),
                     selectedExpiryMonthIndex = 1,
                     expiryYears = listOf("2025", "2026"),
@@ -428,4 +428,331 @@ class CreditCardEditorStoreTest {
                 ),
         )
     }
+
+    @Test
+    fun `GIVEN a security code in 'create' mode WHEN saving THEN the card is saved with the security code`() =
+        runTest(testDispatcher) {
+            val store = makeStore(state = createState(showSecurityCodeField = true, securityCode = "123"), scope = this)
+
+            store.dispatch(CreditCardEditorAction.Save)
+            testDispatcher.scheduler.advanceUntilIdle()
+
+            assertEquals("123", creditCardsStorage.newAddedCard?.cardCvv)
+        }
+
+    @Test
+    fun `GIVEN an empty security code in 'create' mode WHEN saving THEN the card is saved without a security code`() =
+        runTest(testDispatcher) {
+            val store = makeStore(state = createState(showSecurityCodeField = true, securityCode = ""), scope = this)
+
+            store.dispatch(CreditCardEditorAction.Save)
+            testDispatcher.scheduler.advanceUntilIdle()
+
+            assertNotNull(creditCardsStorage.newAddedCard)
+            assertEquals(null, creditCardsStorage.newAddedCard?.cardCvv)
+        }
+
+    @Test
+    fun `GIVEN a card without a security code in 'edit' mode WHEN saving THEN the card is saved without a security code`() =
+        runTest(testDispatcher) {
+            val store =
+                makeStore(
+                    state =
+                        createState(
+                            guid = "1234",
+                            inEditMode = true,
+                            showSecurityCodeField = true,
+                            securityCode = "",
+                        ),
+                    scope = this,
+                )
+
+            store.dispatch(CreditCardEditorAction.FieldChanged.NameOnCardChanged("New Name"))
+            store.dispatch(CreditCardEditorAction.Save)
+            testDispatcher.scheduler.advanceUntilIdle()
+
+            assertFalse(CreditCardEditorError.SecurityCode in store.state.errors)
+            assertEquals("1234", creditCardsStorage.updatedCard?.first)
+            assertEquals("New Name", creditCardsStorage.updatedCard?.second?.billingName)
+            assertEquals(null, creditCardsStorage.updatedCard?.second?.cardCvv)
+            assertEquals(null, creditCardsStorage.newAddedCard)
+        }
+
+    @Test
+    fun `GIVEN the security code field is hidden WHEN saving THEN the card is saved without a security code`() =
+        runTest(testDispatcher) {
+            val store =
+                makeStore(state = createState(showSecurityCodeField = false, securityCode = "123"), scope = this)
+
+            store.dispatch(CreditCardEditorAction.Save)
+            testDispatcher.scheduler.advanceUntilIdle()
+
+            assertEquals(null, creditCardsStorage.newAddedCard?.cardCvv)
+        }
+
+    @Test
+    fun `GIVEN an unchanged security code in 'edit' mode WHEN saving THEN the stored security code is kept`() =
+        runTest(testDispatcher) {
+            val store =
+                makeStore(
+                    state =
+                        createState(
+                            guid = "1234",
+                            inEditMode = true,
+                            showSecurityCodeField = true,
+                            securityCode = "123",
+                            isSecurityCodeChanged = false,
+                        ),
+                    scope = this,
+                )
+
+            store.dispatch(CreditCardEditorAction.Save)
+            testDispatcher.scheduler.advanceUntilIdle()
+
+            assertEquals(
+                "1234" to
+                    UpdatableCreditCardFields(
+                        billingName = "Jane Doe",
+                        cardNumber = "5555444433331111",
+                        expiryMonth = 1,
+                        expiryYear = 2026L,
+                        cardType = "mastercard",
+                        cardCvv = null,
+                    ),
+                creditCardsStorage.updatedCard,
+            )
+        }
+
+    @Test
+    fun `GIVEN an unchanged stored security code of the wrong length in 'edit' mode WHEN saving THEN the card is saved and the code is kept`() =
+        runTest(testDispatcher) {
+            val store =
+                makeStore(
+                    state =
+                        createState(
+                            guid = "1234",
+                            inEditMode = true,
+                            cardNumber = "5555444433331111",
+                            showSecurityCodeField = true,
+                            securityCode = "1234",
+                        ),
+                    scope = this,
+                )
+
+            store.dispatch(CreditCardEditorAction.FieldChanged.NameOnCardChanged("New Name"))
+            store.dispatch(CreditCardEditorAction.Save)
+            testDispatcher.scheduler.advanceUntilIdle()
+
+            assertFalse(CreditCardEditorError.SecurityCode in store.state.errors)
+            assertEquals("New Name", creditCardsStorage.updatedCard?.second?.billingName)
+            assertEquals(null, creditCardsStorage.updatedCard?.second?.cardCvv)
+        }
+
+    @Test
+    fun `GIVEN a changed security code in 'edit' mode WHEN saving THEN the security code is replaced`() =
+        runTest(testDispatcher) {
+            val store =
+                makeStore(
+                    state = createState(guid = "1234", inEditMode = true, showSecurityCodeField = true),
+                    scope = this,
+                )
+
+            store.dispatch(CreditCardEditorAction.FieldChanged.SecurityCodeChanged("456"))
+            store.dispatch(CreditCardEditorAction.Save)
+            testDispatcher.scheduler.advanceUntilIdle()
+
+            assertEquals("456", creditCardsStorage.updatedCard?.second?.cardCvv)
+        }
+
+    @Test
+    fun `GIVEN a cleared security code in 'edit' mode WHEN saving THEN the stored security code is removed`() =
+        runTest(testDispatcher) {
+            val store =
+                makeStore(
+                    state =
+                        createState(
+                            guid = "1234",
+                            inEditMode = true,
+                            showSecurityCodeField = true,
+                            securityCode = "123",
+                        ),
+                    scope = this,
+                )
+
+            store.dispatch(CreditCardEditorAction.FieldChanged.SecurityCodeCleared)
+            store.dispatch(CreditCardEditorAction.Save)
+            testDispatcher.scheduler.advanceUntilIdle()
+
+            assertEquals("", creditCardsStorage.updatedCard?.second?.cardCvv)
+        }
+
+    @Test
+    fun `GIVEN an invalid security code WHEN saving THEN an error is shown and the card is not saved`() =
+        runTest(testDispatcher) {
+            val store = makeStore(state = createState(showSecurityCodeField = true), scope = this)
+
+            store.dispatch(CreditCardEditorAction.FieldChanged.SecurityCodeChanged("12"))
+            store.dispatch(CreditCardEditorAction.Save)
+            testDispatcher.scheduler.advanceUntilIdle()
+
+            assertTrue(CreditCardEditorError.SecurityCode in store.state.errors)
+            assertEquals(null, creditCardsStorage.newAddedCard)
+        }
+
+    @Test
+    fun `GIVEN the security code field is shown WHEN initializing with a card THEN the stored security code is shown`() =
+        runTest(testDispatcher) {
+            val store =
+                makeStore(state = CreditCardEditorState.Default.copy(showSecurityCodeField = true), scope = this)
+
+            store.dispatch(CreditCardEditorAction.Initialization.InitStarted(creditCard = creditCardWithCvv()))
+            testDispatcher.scheduler.advanceUntilIdle()
+
+            assertEquals("123", store.state.securityCode)
+            assertFalse(store.state.isSecurityCodeChanged)
+        }
+
+    @Test
+    fun `GIVEN the security code field is hidden WHEN initializing with a card THEN the stored security code is not loaded`() =
+        runTest(testDispatcher) {
+            val store = makeStore(state = CreditCardEditorState.Default, scope = this)
+
+            store.dispatch(CreditCardEditorAction.Initialization.InitStarted(creditCard = creditCardWithCvv()))
+            testDispatcher.scheduler.advanceUntilIdle()
+
+            assertEquals("", store.state.securityCode)
+        }
+
+    @Test
+    fun `GIVEN a security code in 'create' mode WHEN saving THEN the cvv value changed event is recorded as add`() =
+        runTest(testDispatcher) {
+            val store = makeStore(state = createState(showSecurityCodeField = true, securityCode = "123"), scope = this)
+
+            store.dispatch(CreditCardEditorAction.Save)
+            testDispatcher.scheduler.advanceUntilIdle()
+
+            assertSecurityCodeChange("add")
+        }
+
+    @Test
+    fun `GIVEN an empty security code in 'create' mode WHEN saving THEN no cvv value changed event is recorded`() =
+        runTest(testDispatcher) {
+            val store = makeStore(state = createState(showSecurityCodeField = true), scope = this)
+
+            store.dispatch(CreditCardEditorAction.Save)
+            testDispatcher.scheduler.advanceUntilIdle()
+
+            assertNull(CreditCards.settingsCvvValueChanged.testGetValue())
+        }
+
+    @Test
+    fun `GIVEN a saved card without a stored security code WHEN a security code is saved THEN the cvv value changed event is recorded as edit`() =
+        runTest(testDispatcher) {
+            val store = makeStore(state = editState(storedSecurityCode = ""), scope = this)
+
+            store.dispatch(CreditCardEditorAction.FieldChanged.SecurityCodeChanged("456"))
+            store.dispatch(CreditCardEditorAction.Save)
+            testDispatcher.scheduler.advanceUntilIdle()
+
+            assertSecurityCodeChange("edit")
+        }
+
+    @Test
+    fun `GIVEN a saved card without a stored security code WHEN a security code is typed and cleared before saving THEN no cvv value changed event is recorded`() =
+        runTest(testDispatcher) {
+            val store = makeStore(state = editState(storedSecurityCode = ""), scope = this)
+
+            store.dispatch(CreditCardEditorAction.FieldChanged.SecurityCodeChanged("456"))
+            store.dispatch(CreditCardEditorAction.FieldChanged.SecurityCodeCleared)
+            store.dispatch(CreditCardEditorAction.Save)
+            testDispatcher.scheduler.advanceUntilIdle()
+
+            assertNull(CreditCards.settingsCvvValueChanged.testGetValue())
+        }
+
+    @Test
+    fun `GIVEN a stored security code WHEN a different security code is saved THEN the cvv value changed event is recorded as edit`() =
+        runTest(testDispatcher) {
+            val store = makeStore(state = editState(storedSecurityCode = "123"), scope = this)
+
+            store.dispatch(CreditCardEditorAction.FieldChanged.SecurityCodeChanged("456"))
+            store.dispatch(CreditCardEditorAction.Save)
+            testDispatcher.scheduler.advanceUntilIdle()
+
+            assertSecurityCodeChange("edit")
+        }
+
+    @Test
+    fun `GIVEN a stored security code WHEN it is cleared and saved THEN the cvv value changed event is recorded as clear`() =
+        runTest(testDispatcher) {
+            val store = makeStore(state = editState(storedSecurityCode = "123"), scope = this)
+
+            store.dispatch(CreditCardEditorAction.FieldChanged.SecurityCodeCleared)
+            store.dispatch(CreditCardEditorAction.Save)
+            testDispatcher.scheduler.advanceUntilIdle()
+
+            assertSecurityCodeChange("clear")
+        }
+
+    @Test
+    fun `GIVEN a stored security code WHEN the same security code is typed again and saved THEN no cvv value changed event is recorded`() =
+        runTest(testDispatcher) {
+            val store = makeStore(state = editState(storedSecurityCode = "123"), scope = this)
+
+            store.dispatch(CreditCardEditorAction.FieldChanged.SecurityCodeCleared)
+            store.dispatch(CreditCardEditorAction.FieldChanged.SecurityCodeChanged("123"))
+            store.dispatch(CreditCardEditorAction.Save)
+            testDispatcher.scheduler.advanceUntilIdle()
+
+            assertNull(CreditCards.settingsCvvValueChanged.testGetValue())
+        }
+
+    @Test
+    fun `GIVEN the per-device Sync copy is enabled WHEN initializing with a card THEN the flag is kept`() =
+        runTest(testDispatcher) {
+            val store =
+                makeStore(state = CreditCardEditorState.Default.copy(isPerDeviceSyncCopyEnabled = true), scope = this)
+
+            store.dispatch(CreditCardEditorAction.Initialization.InitStarted(creditCard = creditCardWithCvv()))
+            testDispatcher.scheduler.advanceUntilIdle()
+
+            assertTrue(store.state.isPerDeviceSyncCopyEnabled)
+        }
+
+    @Test
+    fun `GIVEN the per-device Sync copy is enabled WHEN initializing without a card THEN the flag is kept`() =
+        runTest(testDispatcher) {
+            val store =
+                makeStore(state = CreditCardEditorState.Default.copy(isPerDeviceSyncCopyEnabled = true), scope = this)
+
+            store.dispatch(CreditCardEditorAction.Initialization.InitStarted(creditCard = null))
+            testDispatcher.scheduler.advanceUntilIdle()
+
+            assertTrue(store.state.isPerDeviceSyncCopyEnabled)
+        }
+
+    private fun editState(storedSecurityCode: String) =
+        createState(
+            guid = "1234",
+            inEditMode = true,
+            showSecurityCodeField = true,
+            securityCode = storedSecurityCode,
+            storedSecurityCode = storedSecurityCode,
+        )
+
+    private fun assertSecurityCodeChange(change: String) {
+        assertEquals(change, CreditCards.settingsCvvValueChanged.testGetValue()!!.single().extra?.get("change"))
+    }
+
+    private fun creditCardWithCvv() =
+        CreditCard(
+            guid = "id",
+            billingName = "Banana Apple",
+            cardNumber = "5555444433331111",
+            cardNumberLast4 = "1111",
+            expiryMonth = 2,
+            expiryYear = 2025,
+            cardType = CreditCardNetworkType.MASTERCARD.cardName,
+            cardCvv = "123",
+        )
 }

@@ -24,8 +24,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.ComposeView
-import androidx.coordinatorlayout.widget.CoordinatorLayout
 import androidx.coordinatorlayout.widget.CoordinatorLayout.LayoutParams
+import androidx.core.view.allViews
 import androidx.core.view.isVisible
 import mozilla.components.browser.state.action.AwesomeBarAction
 import mozilla.components.browser.state.state.CustomTabSessionState
@@ -42,7 +42,6 @@ import mozilla.components.concept.engine.EngineView
 import mozilla.components.concept.toolbar.ScrollableToolbar
 import mozilla.components.feature.toolbar.ToolbarBehaviorController
 import mozilla.components.lib.state.ext.observeAsComposableState
-import mozilla.components.support.ktx.android.view.findViewInHierarchy
 import mozilla.components.support.utils.KeyboardState
 import mozilla.components.support.utils.ext.isKeyboardVisible
 import mozilla.components.support.utils.keyboardAsState
@@ -111,10 +110,8 @@ class BrowserToolbarComposable(
                 val shouldShowTabGroupsStrip: Boolean = remember {
                     customTabSession == null && settings.shouldShowTabGroupsStrip
                 }
-                val hasBottomStrip = remember {
-                    customTabSession == null &&
-                        (settings.shouldShowTabStripAtBottom || settings.shouldShowTabGroupsStrip)
-                }
+                val isSearchActive = appStore.observeAsComposableState { it.searchState.isSearchActive }.value
+                val hasBottomStrip = (shouldShowTabStripAtBottom && !isSearchActive) || shouldShowTabGroupsStrip
                 val customColors = browserScreenStore.observeAsComposableState { it.customTabColors }
                 val shouldUseBottomToolbar = remember { settings.shouldUseBottomToolbar }
 
@@ -235,7 +232,7 @@ class BrowserToolbarComposable(
             return
         }
 
-        (layout.layoutParams as CoordinatorLayout.LayoutParams).apply {
+        (layout.layoutParams as LayoutParams).apply {
             (behavior as? EngineViewScrollingBehavior)?.forceExpand()
         }
     }
@@ -246,21 +243,21 @@ class BrowserToolbarComposable(
             return
         }
 
-        (layout.layoutParams as CoordinatorLayout.LayoutParams).apply {
+        (layout.layoutParams as LayoutParams).apply {
             (behavior as? EngineViewScrollingBehavior)?.forceCollapse()
         }
     }
 
     override fun enableScrolling() {
         if (!container.isKeyboardVisible()) {
-            (layout.layoutParams as CoordinatorLayout.LayoutParams).apply {
+            (layout.layoutParams as LayoutParams).apply {
                 (behavior as? EngineViewScrollingBehavior)?.enableScrolling()
             }
         }
     }
 
     override fun disableScrolling() {
-        (layout.layoutParams as CoordinatorLayout.LayoutParams).apply {
+        (layout.layoutParams as LayoutParams).apply {
             (behavior as? EngineViewScrollingBehavior)?.disableScrolling()
         }
     }
@@ -288,14 +285,14 @@ class BrowserToolbarComposable(
      */
     fun setToolbarBehavior(toolbarPosition: ToolbarPosition, shouldDisableScroll: Boolean = false) {
         when (toolbarPosition) {
-            ToolbarPosition.BOTTOM -> {
+            BOTTOM -> {
                 if (settings.isDynamicToolbarEnabled && !settings.shouldUseFixedTopToolbar) {
                     setDynamicToolbarBehavior(true)
                 } else {
                     expandToolbarAndMakeItFixed()
                 }
             }
-            ToolbarPosition.TOP -> {
+            TOP -> {
                 if (settings.shouldUseFixedTopToolbar || !settings.isDynamicToolbarEnabled || shouldDisableScroll) {
                     expandToolbarAndMakeItFixed()
                 } else {
@@ -308,15 +305,15 @@ class BrowserToolbarComposable(
     @VisibleForTesting
     internal fun expandToolbarAndMakeItFixed() {
         expand()
-        (layout.layoutParams as CoordinatorLayout.LayoutParams).apply {
+        (layout.layoutParams as LayoutParams).apply {
             behavior = null
         }
     }
 
     @VisibleForTesting
     internal fun setDynamicToolbarBehavior(isToolbarAtBottom: Boolean) {
-        (container.findViewInHierarchy { it is EngineView } as? EngineView)?.let { engineView ->
-            (layout.layoutParams as CoordinatorLayout.LayoutParams).apply {
+        container.allViews.filterIsInstance<EngineView>().firstOrNull()?.let { engineView ->
+            (layout.layoutParams as LayoutParams).apply {
                 behavior =
                     EngineViewScrollingBehaviorFactory(useScrollData = settings.useNewDynamicToolbarBehaviour)
                         .build(

@@ -224,6 +224,24 @@ object StateProbe {
                 )
             },
             contributor(
+                name = "activityState",
+                fields = setOf("liveActivities", "liveActivityNames"),
+                captureCost = StateCaptureCost.IN_MEMORY,
+                policy = StateResourcePolicy.RESTORE,
+                boundaryBaseline = mapOf("liveActivities" to 0),
+                controlDrivers = setOf("activityState"),
+            ) {
+                // Independent oracle for ActivityStateCleaner: the cleaner self-checks its own teardown, but nothing
+                // else confirms the boundary held, and its after-only run never samples a test ARRIVING with a leftover
+                // activity from a previous method on the shared am-instrument process. liveActivityNames is retained as
+                // evidence of WHICH activity leaked; only the count is enforced.
+                val liveActivityNames = ActivityStateCleaner.liveActivityNames()
+                mapOf(
+                    "liveActivities" to observe { liveActivityNames.size },
+                    "liveActivityNames" to observe { liveActivityNames },
+                )
+            },
+            contributor(
                 name = "preferences",
                 fields = setOf("preferenceOverrideCount", "preferenceOverrideIds"),
                 captureCost = StateCaptureCost.IN_MEMORY,
@@ -417,7 +435,7 @@ object StateProbe {
                 .flatMap { contributor -> contributor.boundaryBaseline.entries }
                 .filter { (field, expected) -> state[field] != expected }
                 .map { (field, _) -> "$field=${state[field]}" }
-        runCatching {
+        try {
             TestLogging.installed()
                 .record(
                     "isolation",
@@ -428,7 +446,7 @@ object StateProbe {
                         "violations" to violations.joinToString(","),
                     ),
                 )
-        }
+        } catch (_: Throwable) {}
         check(violations.isEmpty()) {
             "Harness state was not isolated at $phase for $testId: ${violations.joinToString()}"
         }

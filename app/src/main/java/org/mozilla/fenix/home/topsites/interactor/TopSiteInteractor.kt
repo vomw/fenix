@@ -7,7 +7,6 @@ package org.mozilla.fenix.home.topsites.interactor
 import mozilla.components.feature.top.sites.TopSite
 import org.mozilla.fenix.home.topsites.AddShortcutEntryPoint
 import org.mozilla.fenix.home.topsites.AddShortcutSource
-import org.mozilla.fenix.home.topsites.controller.TopSiteController
 
 /** Interface for top site related actions on the homepage. */
 interface TopSiteInteractor {
@@ -20,11 +19,14 @@ interface TopSiteInteractor {
     fun onOpenInPrivateTabClicked(topSite: TopSite)
 
     /**
-     * Opens a dialog to edit the given top site. Called when an user clicks on the "Edit" top site menu item.
+     * Saves the new title and URL of the given top site. Called when the user clicks on "Save" in the edit shortcut
+     * dialog.
      *
-     * @param topSite The top site that will be edited.
+     * @param topSite The top site that was edited.
+     * @param title The new title of the top site.
+     * @param url The new URL of the top site.
      */
-    fun onEditTopSiteClicked(topSite: TopSite)
+    fun onSaveTopSite(topSite: TopSite, title: String, url: String)
 
     /**
      * Removes the given top site. Called when an user clicks on the "Remove" top site menu item.
@@ -66,21 +68,12 @@ interface TopSiteInteractor {
     fun onTopSiteLongClicked(topSite: TopSite)
 
     /**
-     * Navigates to the Shortcuts screen. Called when an user clicks on the "Show all" button for shortcuts on the
-     * homepage.
-     */
-    fun onShowAllTopSitesClicked()
-
-    /**
      * Records telemetry when the user expands or collapses the shortcuts section. Called when an user clicks on the
      * expand/collapse control.
      *
      * @param isExpanded Whether the section is now expanded (true) or collapsed (false).
      */
     fun onExpandToggleClicked(isExpanded: Boolean)
-
-    /** Sends telemetry related to the shortcuts library being viewed. */
-    fun onShortcutsLibraryViewed()
 
     /**
      * Saves a new shortcut. Called when the user confirms adding a website from the "Add shortcut" dialog.
@@ -96,71 +89,4 @@ interface TopSiteInteractor {
         source: AddShortcutSource,
         entryPoint: AddShortcutEntryPoint,
     )
-}
-
-/** Default implementation of [TopSiteInteractor]. */
-class DefaultTopSiteInteractor(private val controller: TopSiteController) : TopSiteInteractor {
-    override fun onOpenInPrivateTabClicked(topSite: TopSite) {
-        controller.handleOpenInPrivateTabClicked(topSite)
-    }
-
-    override fun onEditTopSiteClicked(topSite: TopSite) {
-        controller.handleEditTopSiteClicked(topSite)
-    }
-
-    override fun onRemoveTopSiteClicked(topSite: TopSite) {
-        controller.handleRemoveTopSiteClicked(topSite)
-    }
-
-    override fun onSelectTopSite(
-        topSite: TopSite,
-        position: Int,
-    ) {
-        controller.handleSelectTopSite(topSite, position)
-    }
-
-    override fun onTopSiteImpression(
-        topSite: TopSite.Provided,
-        position: Int,
-    ) {
-        controller.handleTopSiteImpression(topSite, position)
-    }
-
-    override fun onSettingsClicked() {
-        controller.handleTopSiteSettingsClicked()
-    }
-
-    override fun onSponsorPrivacyClicked() {
-        controller.handleSponsorPrivacyClicked()
-    }
-
-    override fun onTopSiteLongClicked(topSite: TopSite) {
-        controller.handleTopSiteLongClicked(topSite)
-    }
-
-    override fun onShowAllTopSitesClicked() {
-        controller.handleShowAllTopSitesClicked()
-    }
-
-    override fun onExpandToggleClicked(isExpanded: Boolean) {
-        controller.handleExpandToggleClicked(isExpanded)
-    }
-
-    override fun onSaveShortcut(
-        title: String,
-        url: String,
-        source: AddShortcutSource,
-        entryPoint: AddShortcutEntryPoint,
-    ) {
-        controller.handleSaveShortcut(
-            title = title,
-            url = url,
-            source = source,
-            entryPoint = entryPoint,
-        )
-    }
-
-    override fun onShortcutsLibraryViewed() {
-        controller.handleShortcutsLibraryViewed()
-    }
 }

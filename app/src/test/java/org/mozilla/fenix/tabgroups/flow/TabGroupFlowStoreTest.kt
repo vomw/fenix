@@ -10,6 +10,7 @@ import mozilla.components.support.test.robolectric.testContext
 import org.junit.Rule
 import org.junit.runner.RunWith
 import org.mozilla.fenix.GleanMetrics.TabsTray
+import org.mozilla.fenix.components.metrics.MetricsUtils.TabGroupAccessPoint
 import org.mozilla.fenix.helpers.FenixGleanTestRule
 import org.mozilla.fenix.tabstray.redux.action.TabGroupAction
 import org.mozilla.fenix.tabstray.redux.state.TabGroupFormState
@@ -23,8 +24,12 @@ class TabGroupFlowStoreTest {
     fun `WHEN store is initialized with the telemetry middleware, THEN its telemetry side effects are active`() {
         val store =
             TabGroupFlowStore(
-                initialState = TabGroupFlowState(formState = TabGroupFormState(tabGroupId = null, name = "Test group")),
-                middlewares = listOf(TabGroupFlowTelemetryMiddleware()),
+                initialState =
+                    TabGroupFlowState(
+                        formState = TabGroupFormState(tabGroupId = null, name = "Test group"),
+                        entryPoint = TabGroupFlowEntryPoint.AddTabToGroup("123"),
+                    ),
+                middlewares = listOf(TabGroupFlowTelemetryMiddleware(TabGroupAccessPoint.BROWSER_MENU)),
             )
 
         store.dispatch(TabGroupAction.SaveClicked)

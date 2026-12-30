@@ -210,6 +210,13 @@ object TabDrawerSelectors : SelectorContainer {
             description = "Recently closed tabs menu button",
         )
 
+    val TAB_SETTINGS_BUTTON =
+        Selector(
+            strategy = SelectorStrategy.COMPOSE_BY_TAG,
+            value = TabsTrayTestTag.TAB_SETTINGS,
+            description = "Tab settings menu button",
+        )
+
     // "Close all tabs" only arms a confirmation dialog; this is its confirm button. Skipping it leaves every
     // tab open, which silently invalidates any later "no tabs" or search-group assertion.
     val CLOSE_ALL_TABS_CONFIRM_BUTTON =
@@ -472,6 +479,21 @@ object TabDrawerSelectors : SelectorContainer {
             strategy = SelectorStrategy.COMPOSE_BY_TAG,
             value = PROTECTION_STATUS_PILL_TEST_TAG,
             description = "Trackers blocked dashboard pill (tab manager footer widget)",
+        )
+
+    val TRACKERS_BLOCKED_DASHBOARD_EMPTY_PILL =
+        Selector(
+            strategy = SelectorStrategy.COMPOSE_BY_TAG_AND_TEXT,
+            value = PROTECTION_STATUS_PILL_TEST_TAG,
+            secondaryValue = getStringResource(R.string.trackers_blocked_empty),
+            description = "Trackers blocked dashboard pill in zero state",
+        )
+
+    val TRACKERS_BLOCKED_PILL_REMOVE_OPTION =
+        Selector(
+            strategy = SelectorStrategy.COMPOSE_BY_TEXT,
+            value = getStringResource(R.string.trackers_blocked_menu_item_remove),
+            description = "Remove option in the trackers blocked pill menu",
         )
 
     // The tab search input is a Material3 SearchBar InputField, which exposes no testTag; its default

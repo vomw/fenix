@@ -7,12 +7,11 @@ package org.mozilla.fenix.ipprotection
 import androidx.compose.ui.semantics.Role
 import kotlin.math.roundToLong
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
+import mozilla.components.ExperimentalAndroidComponentsApi
 import mozilla.components.compose.base.text.Text
 import mozilla.components.compose.menu.data.MenuItem
 import mozilla.components.compose.menu.data.MenuItemActionButton
@@ -30,6 +29,7 @@ import mozilla.components.feature.ipprotection.store.state.IPProtectionStatus
 import mozilla.components.feature.ipprotection.store.state.gigabytes
 import mozilla.components.feature.ipprotection.store.state.ipProtectionStatus
 import mozilla.components.feature.ipprotection.store.state.isEligible
+import mozilla.components.support.ktx.kotlin.toSnakeCase
 import mozilla.components.ui.icons.R as iconsR
 import mozilla.telemetry.glean.private.NoExtras
 import org.mozilla.fenix.GleanMetrics.Vpn
@@ -60,20 +60,17 @@ class VpnMenuItemProvider(
     scope: CoroutineScope,
 ) : MenuItemProvider {
     override val itemsFlow: StateFlow<List<MenuItem>> =
-        if (target == MenuTarget.CustomizeMenu) {
-            MutableStateFlow(listOf(DEFAULT_MENU_ITEM)).asStateFlow()
-        } else {
-            ipProtectionStore.stateFlow
-                .map { listOfNotNull(it.ipProtectionMenuItem()) }
-                .stateIn(
-                    scope = scope,
-                    started = SharingStarted.Eagerly,
-                    initialValue = listOfNotNull(ipProtectionStore.state.ipProtectionMenuItem()),
-                )
-        }
+        ipProtectionStore.stateFlow
+            .map { listOfNotNull(it.ipProtectionMenuItem()) }
+            .stateIn(
+                scope = scope,
+                started = SharingStarted.Eagerly,
+                initialValue = listOfNotNull(ipProtectionStore.state.ipProtectionMenuItem()),
+            )
 
     override fun handles(event: MenuEvent) =
-        event == MenuAction.IPProtectionToggle || event == MenuAction.Navigate.IPProtectionSettings
+        target != MenuTarget.Preview &&
+            (event == MenuAction.IPProtectionToggle || event == MenuAction.Navigate.IPProtectionSettings)
 
     /** The menu is deliberately left open while connecting, so that the user can see the status change. */
     override fun onEvent(event: MenuEvent, menu: MenuHost) {
@@ -87,15 +84,21 @@ class VpnMenuItemProvider(
         }
     }
 
+    @OptIn(ExperimentalAndroidComponentsApi::class)
     private fun toggle(menu: MenuHost) {
-        when (ipProtectionStore.state.ipProtectionStatus) {
+        val state = ipProtectionStore.state
+        when (state.ipProtectionStatus) {
             IPProtectionStatus.Disabled -> {
-                Vpn.menuTurnedOn.record()
+                Vpn.menuTurnedOn.record(
+                    Vpn.MenuTurnedOnExtra(authProvider = state.currentAuthProvider.name.toSnakeCase())
+                )
                 ipProtectionStore.dispatch(IPProtectionAction.ActivationAction.Toggle)
             }
 
             IPProtectionStatus.Enabled -> {
-                Vpn.menuTurnedOff.record()
+                Vpn.menuTurnedOff.record(
+                    Vpn.MenuTurnedOffExtra(authProvider = state.currentAuthProvider.name.toSnakeCase())
+                )
                 ipProtectionStore.dispatch(IPProtectionAction.ActivationAction.Toggle)
             }
 
@@ -107,9 +110,9 @@ class VpnMenuItemProvider(
             IPProtectionStatus.AwaitingService -> menu.navigate(settingsDirections())
 
             IPProtectionStatus.Activating,
-            IPProtectionStatus.DataLimitReached,
             IPProtectionStatus.ConnectionError -> ipProtectionStore.dispatch(IPProtectionAction.ActivationAction.Toggle)
 
+            IPProtectionStatus.DataLimitReached,
             IPProtectionStatus.Unavailable,
             IPProtectionStatus.Uninitialized -> Unit
         }
@@ -121,7 +124,13 @@ class VpnMenuItemProvider(
     /** IP protection is only offered to the users that are eligible for it. */
     private fun IPProtectionState.ipProtectionMenuItem() =
         when (isEligible) {
-            true -> toMenuState().toMenuItem()
+            true ->
+                when (target) {
+                    MenuTarget.CustomizeMenu -> DEFAULT_MENU_ITEM
+                    MenuTarget.Preview -> DEFAULT_MENU_ITEM.copy(onClickEvent = MenuAction.IPProtectionToggle)
+                    else -> toMenuState().toMenuItem()
+                }
+
             else -> null
         }
 
@@ -144,6 +153,12 @@ class VpnMenuItemProvider(
                     onClickEvent = MenuAction.Navigate.IPProtectionSettings,
                     showDivider = true,
                 ),
+            state =
+                when (status) {
+                    IPProtectionStatus.Enabled -> MenuItemState.ACTIVE
+                    IPProtectionStatus.DataLimitReached -> MenuItemState.DISABLED
+                    else -> MenuItemState.DEFAULT
+                },
         )
 
     companion object {
@@ -181,7 +196,7 @@ private val IPProtectionStatus.badgeTextRes: Int
             IPProtectionStatus.Activating -> R.string.ip_protection_menu_connecting
             IPProtectionStatus.DataLimitReached -> R.string.ip_protection_menu_paused
             IPProtectionStatus.ConnectionError -> R.string.ip_protection_menu_error
-            IPProtectionStatus.AuthRequired -> R.string.ip_protection_menu_try_vpn_cta
+            IPProtectionStatus.AuthRequired -> R.string.ip_protection_menu_try_vpn_cta_2
         }
 
 private val IPProtectionStatus.badgeState: MenuItemState
@@ -191,7 +206,7 @@ private val IPProtectionStatus.badgeState: MenuItemState
             IPProtectionStatus.AwaitingService,
             IPProtectionStatus.Activating -> MenuItemState.ACTIVE
             IPProtectionStatus.ConnectionError -> MenuItemState.WARNING
-            IPProtectionStatus.DataLimitReached -> MenuItemState.DISABLED
+            IPProtectionStatus.DataLimitReached,
             IPProtectionStatus.Unavailable,
             IPProtectionStatus.Uninitialized,
             IPProtectionStatus.Disabled,

@@ -20,7 +20,6 @@ import io.mockk.just
 import io.mockk.mockk
 import io.mockk.spyk
 import io.mockk.verify
-import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlinx.coroutines.test.runTest
 import mozilla.components.feature.intent.processing.IntentProcessor
@@ -36,6 +35,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.mozilla.fenix.GleanMetrics.Events
+import org.mozilla.fenix.GleanMetrics.ShortcutsMenu
 import org.mozilla.fenix.GleanMetrics.SyncAuth
 import org.mozilla.fenix.components.IntentProcessorType
 import org.mozilla.fenix.components.IntentProcessors
@@ -44,9 +44,11 @@ import org.mozilla.fenix.ext.components
 import org.mozilla.fenix.helpers.FenixGleanTestRule
 import org.mozilla.fenix.helpers.perf.TestStrictModeManager
 import org.mozilla.fenix.home.intent.StartSearchIntentProcessor
+import org.mozilla.fenix.onboarding.FenixOnboarding
+import org.mozilla.fenix.settings.account.AuthCustomTabActivity
 import org.mozilla.fenix.settings.account.AuthIntentReceiverActivity
 import org.mozilla.fenix.shortcut.NewTabShortcutIntentProcessor
-import org.mozilla.fenix.shortcut.PasswordManagerIntentProcessor
+import org.mozilla.fenix.shortcut.StaticShortcutIntentProcessor
 import org.mozilla.fenix.utils.Settings
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
@@ -57,6 +59,7 @@ class IntentReceiverActivityTest {
 
     private lateinit var settings: Settings
     private lateinit var intentProcessors: IntentProcessors
+    private lateinit var fenixOnboarding: FenixOnboarding
 
     @get:Rule val gleanTestRule = FenixGleanTestRule(testContext)
 
@@ -64,6 +67,7 @@ class IntentReceiverActivityTest {
     fun setup() {
         settings = mockk()
         intentProcessors = mockk()
+        fenixOnboarding = mockk()
 
         every { settings.openLinksInAPrivateTab } returns false
         every { settings.enableHomepageAsNewTab } returns false
@@ -75,8 +79,12 @@ class IntentReceiverActivityTest {
         every { intentProcessors.fennecPageShortcutIntentProcessor } returns mockIntentProcessor()
         every { intentProcessors.externalDeepLinkIntentProcessor } returns mockIntentProcessor()
         every { intentProcessors.webNotificationsIntentProcessor } returns mockIntentProcessor()
-        every { intentProcessors.passwordManagerIntentProcessor } returns mockIntentProcessor()
+        every { intentProcessors.staticShortcutIntentProcessors } returns emptyList()
         every { settings.isUserPairingCampaignAttributed } returns false
+        every { settings.overrideFxAServer } returns ""
+        every { settings.overrideSyncTokenServer } returns ""
+        every { fenixOnboarding.userHasBeenOnboarded() } returns true
+        every { settings.onboardingFeatureEnabled } returns true
 
         coEvery { intentProcessors.intentProcessor.process(any()) } returns true
     }
@@ -127,6 +135,8 @@ class IntentReceiverActivityTest {
             val intent = Intent()
             intent.action = NewTabShortcutIntentProcessor.ACTION_OPEN_PRIVATE_TAB
             assertNull(Events.openedLink.testGetValue())
+            assertNull(ShortcutsMenu.newPrivateTabTapped.testGetValue())
+            assertNull(ShortcutsMenu.newTabTapped.testGetValue())
 
             coEvery { intentProcessors.intentProcessor.process(intent) } returns false
             coEvery { intentProcessors.customTabIntentProcessor.process(intent) } returns false
@@ -138,6 +148,8 @@ class IntentReceiverActivityTest {
             val actualIntent = shadow.peekNextStartedActivity()
 
             assertNotNull(Events.openedLink.testGetValue())
+            assertEquals(1, ShortcutsMenu.newPrivateTabTapped.testGetValue()?.size)
+            assertNull(ShortcutsMenu.newTabTapped.testGetValue())
             assertThat(
                 actualIntent,
                 allOf(
@@ -161,6 +173,8 @@ class IntentReceiverActivityTest {
             val intent = Intent()
             intent.action = NewTabShortcutIntentProcessor.ACTION_OPEN_PRIVATE_TAB
             assertNull(Events.openedLink.testGetValue())
+            assertNull(ShortcutsMenu.newPrivateTabTapped.testGetValue())
+            assertNull(ShortcutsMenu.newTabTapped.testGetValue())
 
             coEvery { intentProcessors.intentProcessor.process(intent) } returns false
             coEvery { intentProcessors.customTabIntentProcessor.process(intent) } returns false
@@ -172,6 +186,8 @@ class IntentReceiverActivityTest {
             val actualIntent = shadow.peekNextStartedActivity()
 
             assertNotNull(Events.openedLink.testGetValue())
+            assertEquals(1, ShortcutsMenu.newPrivateTabTapped.testGetValue()?.size)
+            assertNull(ShortcutsMenu.newTabTapped.testGetValue())
             assertThat(
                 actualIntent,
                 allOf(
@@ -187,8 +203,10 @@ class IntentReceiverActivityTest {
     @Test
     fun `process intent with action OPEN_TAB`() = runTest {
         assertNull(Events.openedLink.testGetValue())
+        assertNull(ShortcutsMenu.newTabTapped.testGetValue())
         val intent = Intent()
         intent.action = NewTabShortcutIntentProcessor.ACTION_OPEN_TAB
+        coEvery { intentProcessors.intentProcessor.process(intent) } returns false
 
         val activity = Robolectric.buildActivity(IntentReceiverActivity::class.java, intent).get()
         attachMocks(activity)
@@ -200,6 +218,8 @@ class IntentReceiverActivityTest {
         assertEquals(HomeActivity::class.java.name, actualIntent.component?.className)
         assertEquals(false, actualIntent.getBooleanExtra(HomeActivity.PRIVATE_BROWSING_MODE, false))
         assertNotNull(Events.openedLink.testGetValue())
+        assertEquals(1, ShortcutsMenu.newTabTapped.testGetValue()?.size)
+        assertNull(ShortcutsMenu.newPrivateTabTapped.testGetValue())
     }
 
     @Test
@@ -339,7 +359,7 @@ class IntentReceiverActivityTest {
     @Test
     fun `process intent with action OPEN_PASSWORD_MANAGER`() = runTest {
         val intent = Intent()
-        intent.action = PasswordManagerIntentProcessor.ACTION_OPEN_PASSWORD_MANAGER
+        intent.action = StaticShortcutIntentProcessor.ACTION_OPEN_PASSWORD_MANAGER
 
         val activity = Robolectric.buildActivity(IntentReceiverActivity::class.java, intent).get()
         attachMocks(activity)
@@ -367,11 +387,13 @@ class IntentReceiverActivityTest {
         val snapshot = SyncAuth.pairingLinkOpened.testGetValue()
 
         assertEquals(1, snapshot?.size)
-        assertEquals("false", snapshot?.single()?.extra?.get("campaign_attributed"))
+        val event = snapshot?.single()
+        assertEquals("false", event?.extra?.get("campaign_attributed"))
+        assertEquals("intent", event?.extra?.get("entrypoint"))
     }
 
     @Test
-    fun `GIVEN a pairing link intent WHEN processing the intent THEN it opens in the auth custom tab instead of a tab`() =
+    fun `GIVEN onboarding is complete and a pairing link intent WHEN processing the intent THEN it opens in the auth custom tab instead of a tab`() =
         runTest {
             val url = "https://accounts.firefox.com/pair#channel_id=test_id&channel_key=test_key&v=2"
             val intent = Intent(Intent.ACTION_VIEW, url.toUri())
@@ -383,7 +405,11 @@ class IntentReceiverActivityTest {
             val actualIntent = shadowOf(activity).peekNextStartedActivity()
             assertThat(actualIntent, hasComponent(AuthIntentReceiverActivity::class.java.name))
             assertThat(actualIntent, hasExtraWithKey(CustomTabsIntent.EXTRA_SESSION))
-            assertEquals(url, actualIntent.dataString)
+            assertTrue(actualIntent.getBooleanExtra(AuthCustomTabActivity.EXTRA_OPEN_HOME_ON_AUTHENTICATED, false))
+            assertEquals(
+                "https://accounts.firefox.com/pair?embed=customtab#channel_id=test_id&channel_key=test_key&v=2",
+                actualIntent.dataString,
+            )
             assertTrue(activity.isFinishing)
             assertNull(Events.openedLink.testGetValue())
             coVerify(exactly = 0) { intentProcessors.intentProcessor.process(any()) }
@@ -412,6 +438,27 @@ class IntentReceiverActivityTest {
         }
 
     @Test
+    fun `GIVEN a pairing link for a server the app is not configured for WHEN processing the intent THEN it opens as a normal link`() =
+        runTest {
+            val intent =
+                Intent(
+                    Intent.ACTION_VIEW,
+                    "https://accounts.stage.mozaws.net/pair#channel_id=test_id&channel_key=test_key&v=2".toUri(),
+                )
+
+            val activity = Robolectric.buildActivity(IntentReceiverActivity::class.java, intent).get()
+            attachMocks(activity)
+            activity.processIntent(intent)
+
+            assertNull(SyncAuth.pairingLinkOpened.testGetValue())
+            coVerify { intentProcessors.intentProcessor.process(any()) }
+            assertThat(
+                shadowOf(activity).peekNextStartedActivity(),
+                not(hasComponent(AuthIntentReceiverActivity::class.java.name)),
+            )
+        }
+
+    @Test
     fun `GIVEN a non-pairing link intent WHEN processing the intent THEN pairingLinkOpened is not recorded`() =
         runTest {
             val intent =
@@ -428,37 +475,73 @@ class IntentReceiverActivityTest {
         }
 
     @Test
-    fun `GIVEN a production pairing link intent WHEN isFxaPairingLink is called THEN it returns true`() {
-        assertTrue(
-            isFxaPairingLink("https://accounts.firefox.com/pair#channel_id=test_id&channel_key=test_key&v=2".toUri())
-        )
-    }
+    fun `GIVEN onboarding is not complete WHEN processing a pairing link intent THEN it opens the home activity without the link`() =
+        runTest {
+            every { fenixOnboarding.userHasBeenOnboarded() } returns false
+            val url = "https://accounts.firefox.com/pair#channel_id=test_id&channel_key=test_key&v=2"
+            val intent = Intent(Intent.ACTION_VIEW, url.toUri())
+
+            val activity = Robolectric.buildActivity(IntentReceiverActivity::class.java, intent).get()
+            attachMocks(activity)
+            activity.processIntent(intent)
+
+            val actualIntent = shadowOf(activity).peekNextStartedActivity()
+            assertEquals(HomeActivity::class.java.name, actualIntent.component?.className)
+            assertNull(actualIntent.data)
+            assertTrue(activity.isFinishing)
+            coVerify(exactly = 0) { intentProcessors.intentProcessor.process(any()) }
+        }
 
     @Test
-    fun `GIVEN a stage pairing link intent WHEN isFxaPairingLink is called THEN it returns true`() {
-        assertTrue(
-            isFxaPairingLink(
-                "https://accounts.stage.mozaws.net/pair#channel_id=test_id&channel_key=test_key&v=2".toUri()
+    fun `GIVEN onboarding is not complete WHEN processing a pairing link intent THEN pairingLinkOpened is not recorded`() =
+        runTest {
+            every { fenixOnboarding.userHasBeenOnboarded() } returns false
+            val url = "https://accounts.firefox.com/pair#channel_id=test_id&channel_key=test_key&v=2"
+            val intent = Intent(Intent.ACTION_VIEW, url.toUri())
+
+            val activity = Robolectric.buildActivity(IntentReceiverActivity::class.java, intent).get()
+            attachMocks(activity)
+            activity.processIntent(intent)
+
+            assertNull(SyncAuth.pairingLinkOpened.testGetValue())
+        }
+
+    @Test
+    fun `GIVEN onboarding is disabled WHEN processing a pairing link intent THEN it opens in the auth custom tab`() =
+        runTest {
+            every { fenixOnboarding.userHasBeenOnboarded() } returns false
+            every { settings.onboardingFeatureEnabled } returns false
+            val url = "https://accounts.firefox.com/pair#channel_id=test_id&channel_key=test_key&v=2"
+            val intent = Intent(Intent.ACTION_VIEW, url.toUri())
+
+            val activity = Robolectric.buildActivity(IntentReceiverActivity::class.java, intent).get()
+            attachMocks(activity)
+            activity.processIntent(intent)
+
+            val actualIntent = shadowOf(activity).peekNextStartedActivity()
+            assertThat(actualIntent, hasComponent(AuthIntentReceiverActivity::class.java.name))
+            assertEquals(
+                "https://accounts.firefox.com/pair?embed=customtab#channel_id=test_id&channel_key=test_key&v=2",
+                actualIntent.dataString,
             )
-        )
-    }
+        }
 
     @Test
-    fun `GIVEN a non-pairing link intent WHEN isFxaPairingLink is called THEN it returns false`() {
-        assertFalse(isFxaPairingLink("https://example.com".toUri()))
-    }
+    fun `GIVEN onboarding is not complete WHEN processing a non-pairing link intent THEN it is forwarded with its link`() =
+        runTest {
+            every { fenixOnboarding.userHasBeenOnboarded() } returns false
+            val url = "https://mozilla.org"
+            val intent = Intent(Intent.ACTION_VIEW, url.toUri())
 
-    @Test
-    fun `GIVEN a pairing link intent with an unexpected scheme WHEN isFxaPairingLink is called THEN it returns false`() {
-        assertFalse(
-            isFxaPairingLink("http://accounts.firefox.com/pair#channel_id=test_id&channel_key=test_key&v=2".toUri())
-        )
-    }
+            val activity = Robolectric.buildActivity(IntentReceiverActivity::class.java, intent).get()
+            attachMocks(activity)
+            activity.processIntent(intent)
 
-    @Test
-    fun `GIVEN a pairing link intent with an unexpected path WHEN isFxaPairingLink is called THEN it returns false`() {
-        assertFalse(isFxaPairingLink("https://accounts.firefox.com/signin".toUri()))
-    }
+            val actualIntent = shadowOf(activity).peekNextStartedActivity()
+            assertEquals(HomeActivity::class.java.name, actualIntent.component?.className)
+            assertEquals(url, actualIntent.dataString)
+            coVerify { intentProcessors.intentProcessor.process(any()) }
+        }
 
     private fun attachMocks(activity: Activity) {
         every { activity.components.settings } returns settings
@@ -466,6 +549,7 @@ class IntentReceiverActivityTest {
         every { activity.components.core } returns mockk(relaxed = true)
         every { activity.components.intentProcessors } returns intentProcessors
         every { activity.components.strictMode } returns TestStrictModeManager()
+        every { activity.components.fenixOnboarding } returns fenixOnboarding
     }
 
     private inline fun <reified T : IntentProcessor> mockIntentProcessor(): T {

@@ -77,7 +77,7 @@ class TabsTrayTelemetryMiddleware(private val nimbusEventStore: NimbusEventStore
                     TabsTray.hasInactiveTabs.record(
                         TabsTray.HasInactiveTabsExtra(action.tabStorageUpdate.inactiveTabs.size)
                     )
-                    Metrics.inactiveTabsCount.set(action.tabStorageUpdate.inactiveTabs.size.toLong())
+                    Metrics.inactiveTabsCount.set(action.tabStorageUpdate.inactiveTabs.size.toULong())
                 }
             }
 
@@ -126,27 +126,51 @@ class TabsTrayTelemetryMiddleware(private val nimbusEventStore: NimbusEventStore
                 }
             }
 
-            is TabsTrayAction.TabDragStart -> {
-                val itemType =
-                    when (store.state.normalTabsState.items.find { it.id == action.sourceId }) {
-                        is TabsTrayItem.TabGroup -> TabItemType.TAB_GROUP.telemetryId
-                        is TabsTrayItem.Tab -> TabItemType.TAB.telemetryId
-                        null -> TabItemType.UNKNOWN.telemetryId
-                    }
-                TabsTray.tabLongPressDrag.record(TabsTray.TabLongPressDragExtra(itemType = itemType))
-            }
+            is TabsTrayAction.TabDragStart -> handleTabDragStart(store, action)
 
-            is TabsTrayAction.ReorderTabsTrayItem -> {
-                val isTabGroup =
-                    store.state.normalTabsState.items.find { it.id == action.sourceId } is TabsTrayItem.TabGroup
-                if (!isTabGroup) {
-                    TabsTray.tabLongPressDragRearrangedPosition.record(NoExtras())
-                }
-            }
+            is TabsTrayAction.ReorderTabsTrayItem -> handleReorderTabsTrayItem(store, action)
 
-            else -> {
-                // no-op
+            TabsTrayAction.InitAction,
+            is TabsTrayAction.PersistedUiStateUpdateReceived,
+            TabsTrayAction.ExitSelectMode,
+            is TabsTrayAction.RemoveSelectTab,
+            TabsTrayAction.SyncNow,
+            TabsTrayAction.SyncCompleted,
+            is TabsTrayAction.UpdateInactiveExpanded,
+            is TabsTrayAction.UpdateSyncedTabs,
+            is TabsTrayAction.UpdateSelectedTabId,
+            is TabsTrayAction.SyncedTabsHeaderToggled,
+            TabsTrayAction.NavigateBackInvoked,
+            is TabsTrayAction.UpdatePbmLockStatus,
+            TabsTrayAction.DismissInactiveTabsCfr,
+            TabsTrayAction.DismissInactiveTabsAutoCloseDialog,
+            TabsTrayAction.TabDragCancel,
+            is TabsTrayAction.TabItemLongClicked,
+            is TabGroupAction,
+            is TabSearchAction -> {}
+        }
+    }
+
+    private fun handleTabDragStart(
+        store: Store<TabsTrayState, TabsTrayAction>,
+        action: TabsTrayAction.TabDragStart,
+    ) {
+        val itemType =
+            when (store.state.normalTabsState.items.find { it.id == action.sourceId }) {
+                is TabsTrayItem.TabGroup -> TabItemType.TAB_GROUP.telemetryId
+                is TabsTrayItem.Tab -> TabItemType.TAB.telemetryId
+                null -> TabItemType.UNKNOWN.telemetryId
             }
+        TabsTray.tabLongPressDrag.record(TabsTray.TabLongPressDragExtra(itemType = itemType))
+    }
+
+    private fun handleReorderTabsTrayItem(
+        store: Store<TabsTrayState, TabsTrayAction>,
+        action: TabsTrayAction.ReorderTabsTrayItem,
+    ) {
+        val isTabGroup = store.state.normalTabsState.items.find { it.id == action.sourceId } is TabsTrayItem.TabGroup
+        if (!isTabGroup) {
+            TabsTray.tabLongPressDragRearrangedPosition.record(NoExtras())
         }
     }
 
@@ -204,6 +228,7 @@ class TabsTrayTelemetryMiddleware(private val nimbusEventStore: NimbusEventStore
             }
 
             is TabGroupAction.TabAddedToExistingTabGroup,
+            is TabGroupAction.AddNewTabToGroupClicked,
             is TabGroupAction.SelectedTabsAddedToGroup -> {
                 handleTabAdditionToGroupAction(store, action)
             }
@@ -223,9 +248,13 @@ class TabsTrayTelemetryMiddleware(private val nimbusEventStore: NimbusEventStore
 
             is TabGroupAction.AddToNewTabGroup,
             is TabGroupAction.NewTabGroupFabClicked,
-            is TabGroupAction.NewTabGroupMenuClicked,
+            is TabGroupAction.NewTabGroupMenuClicked -> {
+                handleTabGroupCreationAction(store, action)
+            }
+
             is TabGroupAction.DragAndDropInitiated -> {
                 handleTabGroupCreationAction(store, action)
+                handleDragAndDropIntoGroup(store, action)
             }
 
             is TabGroupAction.CloseTabGroupClicked -> {
@@ -273,7 +302,8 @@ class TabsTrayTelemetryMiddleware(private val nimbusEventStore: NimbusEventStore
         action: TabGroupAction,
     ) {
         when (action) {
-            is TabGroupAction.TabAddedToExistingTabGroup -> {
+            is TabGroupAction.TabAddedToExistingTabGroup,
+            is TabGroupAction.AddNewTabToGroupClicked -> {
                 tabGroupTelemetry.recordTabAddedToGroup(tabCount = 1)
             }
 
@@ -284,6 +314,24 @@ class TabsTrayTelemetryMiddleware(private val nimbusEventStore: NimbusEventStore
             else -> {
                 // no-op
             }
+        }
+    }
+
+    private fun handleDragAndDropIntoGroup(
+        store: Store<TabsTrayState, TabsTrayAction>,
+        action: TabGroupAction.DragAndDropInitiated,
+    ) {
+        val items = store.state.normalTabsState.items
+        val source = items.find { it.id == action.sourceId }
+        val destination = items.find { it.id == action.destinationId }
+
+        when {
+            source is TabsTrayItem.Tab && destination is TabsTrayItem.TabGroup ->
+                tabGroupTelemetry.recordTabAddedToGroup(tabCount = 1)
+            source is TabsTrayItem.TabGroup && destination is TabsTrayItem.Tab ->
+                tabGroupTelemetry.recordTabAddedToGroup(tabCount = 1)
+            source is TabsTrayItem.TabGroup && destination is TabsTrayItem.TabGroup ->
+                tabGroupTelemetry.recordTabMovedToGroup(tabCount = source.tabs.size)
         }
     }
 

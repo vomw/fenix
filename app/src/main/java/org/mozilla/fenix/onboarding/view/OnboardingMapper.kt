@@ -4,6 +4,8 @@
 
 package org.mozilla.fenix.onboarding.view
 
+import androidx.annotation.DrawableRes
+import mozilla.components.ui.icons.R as iconsR
 import org.mozilla.fenix.nimbus.MarketingData
 import org.mozilla.fenix.nimbus.OnboardingCardData
 import org.mozilla.fenix.nimbus.OnboardingCardType
@@ -49,27 +51,17 @@ private fun OnboardingCardData.shouldDisplayCard(
     val allPrerequisites = prerequisites.mapNotNull { jexlConditions[it] }
     val allDisqualifiers = disqualifiers.mapNotNull { jexlConditions[it] }
 
-    val validPrerequisites =
-        if (allPrerequisites.size == prerequisites.size) {
-            allPrerequisites.all { condition ->
-                jexlCache.getOrPut(condition) {
-                    jexlEvaluator(condition)
-                }
-            }
-        } else {
-            false
-        }
+    if (allPrerequisites.size != prerequisites.size || allDisqualifiers.size != disqualifiers.size) {
+        return false
+    }
 
-    val hasDisqualifiers =
-        if (allDisqualifiers.isNotEmpty() && allDisqualifiers.size == disqualifiers.size) {
-            allDisqualifiers.all { condition ->
-                jexlCache.getOrPut(condition) {
-                    jexlEvaluator(condition)
-                }
-            }
-        } else {
-            false
-        }
+    val validPrerequisites = allPrerequisites.all { condition ->
+        jexlCache.getOrPut(condition) { jexlEvaluator(condition) }
+    }
+
+    val hasDisqualifiers = allDisqualifiers.any { condition ->
+        jexlCache.getOrPut(condition) { jexlEvaluator(condition) }
+    }
 
     return validPrerequisites && !hasDisqualifiers
 }
@@ -97,6 +89,7 @@ private fun OnboardingCardType.toPageUiDataType() =
     when (this) {
         OnboardingCardType.DEFAULT_BROWSER -> OnboardingPageUiData.Type.DEFAULT_BROWSER
         OnboardingCardType.SYNC_SIGN_IN -> OnboardingPageUiData.Type.SYNC_SIGN_IN
+        OnboardingCardType.SYNC_PAIRING -> OnboardingPageUiData.Type.SYNC_PAIRING
         OnboardingCardType.TERMS_OF_SERVICE -> OnboardingPageUiData.Type.TERMS_OF_SERVICE
         OnboardingCardType.MARKETING_DATA -> OnboardingPageUiData.Type.MARKETING_DATA
     }
@@ -129,47 +122,56 @@ private fun MarketingData.toOnboardingMarketingData() =
 
 /**
  * Mapper to convert [OnboardingPageUiData] to [OnboardingPageState] that is a param for [OnboardingPage] composable.
+ *
+ * @param onboardingPageUiData The onboarding page data to map.
+ * @param isSmallDevice Whether to apply layout optimizations for constrained screen heights.
+ * @param onAction Invoked with the [OnboardingAction] when the matching card button is clicked.
  */
-@Suppress("LongParameterList")
 internal fun mapToOnboardingPageState(
     onboardingPageUiData: OnboardingPageUiData,
     isSmallDevice: Boolean = false,
-    onMakeFirefoxDefaultClick: () -> Unit,
-    onMakeFirefoxDefaultSkipClick: () -> Unit,
-    onSignInButtonClick: () -> Unit,
-    onSignInSkipClick: () -> Unit,
-    onTermsOfServiceButtonClick: () -> Unit,
-    onMarketingDataContinueClick: () -> Unit = {},
+    onAction: (OnboardingAction) -> Unit,
 ): OnboardingPageState =
     when (onboardingPageUiData.type) {
         OnboardingPageUiData.Type.DEFAULT_BROWSER ->
             createOnboardingPageState(
                 onboardingPageUiData = onboardingPageUiData,
-                onPositiveButtonClick = onMakeFirefoxDefaultClick,
-                onNegativeButtonClick = onMakeFirefoxDefaultSkipClick,
+                onPositiveButtonClick = { onAction(OnboardingAction.DefaultBrowser.SetAsDefaultClicked) },
+                onNegativeButtonClick = { onAction(OnboardingAction.DefaultBrowser.SkipClicked) },
                 isSmallDevice = isSmallDevice,
             )
 
         OnboardingPageUiData.Type.SYNC_SIGN_IN ->
             createOnboardingPageState(
                 onboardingPageUiData = onboardingPageUiData,
-                onPositiveButtonClick = onSignInButtonClick,
-                onNegativeButtonClick = onSignInSkipClick,
+                onPositiveButtonClick = { onAction(OnboardingAction.SyncSignIn.SignInClicked) },
+                onNegativeButtonClick = { onAction(OnboardingAction.SyncSignIn.SkipClicked) },
                 isSmallDevice = isSmallDevice,
+            )
+
+        OnboardingPageUiData.Type.SYNC_PAIRING ->
+            createOnboardingPageState(
+                onboardingPageUiData = onboardingPageUiData,
+                onPositiveButtonClick = { onAction(OnboardingAction.SyncPairing.ScanClicked) },
+                onNegativeButtonClick = { onAction(OnboardingAction.SyncPairing.EmailClicked) },
+                onSkipClick = { onAction(OnboardingAction.SyncPairing.SkipClicked) },
+                isSmallDevice = isSmallDevice,
+                primaryButtonLeadingIconRes = iconsR.drawable.mozac_ic_qr_code_24,
             )
 
         OnboardingPageUiData.Type.TERMS_OF_SERVICE ->
             createOnboardingPageState(
                 onboardingPageUiData = onboardingPageUiData,
-                onPositiveButtonClick = onTermsOfServiceButtonClick,
+                onPositiveButtonClick = { onAction(OnboardingAction.TermsOfService.AcceptClicked) },
                 onNegativeButtonClick = {}, // No negative button option for terms of service.
                 isSmallDevice = isSmallDevice,
             )
 
+        // The Marketing Data page dispatches its own actions depending on the state of the checkbox.
         OnboardingPageUiData.Type.MARKETING_DATA ->
             createOnboardingPageState(
                 onboardingPageUiData = onboardingPageUiData,
-                onPositiveButtonClick = onMarketingDataContinueClick,
+                onPositiveButtonClick = {},
                 onNegativeButtonClick = {}, // No negative button option for marketing data.
                 isSmallDevice = isSmallDevice,
             )
@@ -180,16 +182,24 @@ private fun createOnboardingPageState(
     isSmallDevice: Boolean,
     onPositiveButtonClick: () -> Unit,
     onNegativeButtonClick: () -> Unit,
+    onSkipClick: (() -> Unit)? = null,
+    @DrawableRes primaryButtonLeadingIconRes: Int? = null,
 ): OnboardingPageState =
     OnboardingPageState(
         imageRes = onboardingPageUiData.imageRes,
         title = onboardingPageUiData.title,
         description = onboardingPageUiData.description,
-        primaryButton = Action(onboardingPageUiData.primaryButtonLabel, onPositiveButtonClick),
+        primaryButton =
+            Action(
+                text = onboardingPageUiData.primaryButtonLabel,
+                onClick = onPositiveButtonClick,
+                leadingIconRes = primaryButtonLeadingIconRes,
+            ),
         secondaryButton =
             onboardingPageUiData.secondaryButtonLabel?.let {
                 Action(it, onNegativeButtonClick)
             },
+        onSkipClick = onSkipClick,
         termsOfService = onboardingPageUiData.termsOfService,
         marketingData = onboardingPageUiData.marketingData,
         isSmallDevice = isSmallDevice,

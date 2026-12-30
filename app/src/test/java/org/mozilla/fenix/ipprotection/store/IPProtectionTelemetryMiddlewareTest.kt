@@ -6,10 +6,18 @@
 
 package org.mozilla.fenix.ipprotection.store
 
+import android.content.Context
+import io.mockk.every
+import io.mockk.mockk
+import io.mockk.verify
 import kotlin.reflect.KClass
 import kotlin.test.assertNotNull
 import mozilla.components.ExperimentalAndroidComponentsApi
+import mozilla.components.browser.state.store.BrowserStore
+import mozilla.components.concept.engine.ipprotection.CurrentAuthProvider
+import mozilla.components.concept.engine.ipprotection.IPProtectionHandler
 import mozilla.components.concept.engine.ipprotection.ServiceState
+import mozilla.components.concept.sync.FxAEntryPoint
 import mozilla.components.feature.ipprotection.store.ActivationOperation
 import mozilla.components.feature.ipprotection.store.CachedLocationStatus
 import mozilla.components.feature.ipprotection.store.IPProtectionAction
@@ -21,9 +29,11 @@ import mozilla.components.feature.ipprotection.store.state.Country
 import mozilla.components.feature.ipprotection.store.state.IPProtectionState
 import mozilla.components.feature.ipprotection.store.state.Location
 import mozilla.components.feature.ipprotection.store.state.LocationState
+import mozilla.components.feature.ipprotection.store.state.ProxyRequest
 import mozilla.components.feature.ipprotection.store.state.ProxyStatus
 import mozilla.components.feature.ipprotection.store.state.Recommended
 import mozilla.components.feature.ipprotection.store.state.Uninitialized
+import mozilla.components.service.fxa.store.SyncStore
 import mozilla.components.support.test.robolectric.testContext
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -31,7 +41,11 @@ import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.mozilla.experiments.nimbus.NimbusEventStore
 import org.mozilla.fenix.GleanMetrics.Vpn
+import org.mozilla.fenix.components.ipprotection.IPProtection
+import org.mozilla.fenix.components.ipprotection.IPProtectionAuthSources
+import org.mozilla.fenix.ext.components
 import org.mozilla.fenix.helpers.FenixGleanTestRule
 import org.robolectric.RobolectricTestRunner
 
@@ -41,7 +55,13 @@ class IPProtectionTelemetryMiddlewareTest {
     @get:Rule val gleanTestRule = FenixGleanTestRule(testContext)
 
     private var now = 0L
-    private val middleware = IPProtectionTelemetryMiddleware(currentTimeInMillis = { now })
+    private val nimbusEvents = mutableListOf<String>()
+    private val middleware =
+        IPProtectionTelemetryMiddleware(recordNimbusEvent = nimbusEvents::add, currentTimeInMillis = { now })
+    private val testEntryPoint =
+        object : FxAEntryPoint {
+            override val entryName = "test-entry-point"
+        }
 
     @Test
     fun `GIVEN the authentication flow started WHEN it completes successfully THEN fxAccountFlowCompleted is recorded with the duration`() {
@@ -82,6 +102,24 @@ class IPProtectionTelemetryMiddlewareTest {
     }
 
     @Test
+    fun `GIVEN a deeplink auth request WHEN the flow completes THEN account flow telemetry is recorded`() {
+        val store = createStore(initialStatus = AccountStatus.NeedsAuthentication)
+
+        now = 1_000L
+        store.dispatch(IPProtectionAction.AccountAction.RequestAuthentication(testEntryPoint))
+        assertEquals(AccountStatus.RequestingAuthentication, store.state.accountState.status)
+
+        store.dispatch(IPProtectionAction.AccountAction.AccountStateChanged(AccountStatus.AwaitingAuthentication))
+        now = 3_500L
+        store.dispatch(IPProtectionAction.AccountAction.AccountStateChanged(AccountStatus.Authenticated))
+
+        val events = Vpn.fxAccountFlowCompleted.testGetValue()
+        assertNotNull(events)
+        assertEquals(1, events.size)
+        assertEquals("2500", events.single().extra?.get("duration_ms"))
+    }
+
+    @Test
     fun `GIVEN an auth flow WHEN it is cancelled THEN no telemetry is recorded`() {
         val store = createStore(initialStatus = AccountStatus.AwaitingAuthentication)
 
@@ -102,6 +140,42 @@ class IPProtectionTelemetryMiddlewareTest {
     }
 
     @Test
+    fun `GIVEN the account is enrolled and entitled WHEN a request to turn the VPN on starts THEN the enabled by user event is recorded once`() {
+        val store = createStore(initialStatus = AccountStatus.EnrolledAndEntitled)
+
+        store.dispatch(IPProtectionAction.ActivationAction.ProxyRequestStarted(ProxyRequest.Activate(null)))
+
+        assertEquals(listOf("vpn.enabled_by_user"), nimbusEvents)
+    }
+
+    @Test
+    fun `GIVEN the account is enrolled and entitled WHEN a request to turn the VPN off starts THEN the enabled by user event is not recorded`() {
+        val store = createStore(initialStatus = AccountStatus.EnrolledAndEntitled)
+
+        store.dispatch(IPProtectionAction.ActivationAction.ProxyRequestStarted(ProxyRequest.Deactivate))
+
+        assertEquals(emptyList<String>(), nimbusEvents)
+    }
+
+    @Test
+    fun `GIVEN the account is enrolled and entitled WHEN the user taps the VPN toggle THEN the enabled by user event is not recorded`() {
+        val store = createStore(initialStatus = AccountStatus.EnrolledAndEntitled)
+
+        store.dispatch(IPProtectionAction.ActivationAction.Toggle)
+
+        assertEquals(emptyList<String>(), nimbusEvents)
+    }
+
+    @Test
+    fun `GIVEN the account is enrolled and entitled WHEN the VPN toggle fails THEN the enabled by user event is not recorded`() {
+        val store = createStore(initialStatus = AccountStatus.EnrolledAndEntitled)
+
+        store.dispatch(IPProtectionAction.ActivationAction.ToggleFailed(ActivationOperation.Activate))
+
+        assertEquals(emptyList<String>(), nimbusEvents)
+    }
+
+    @Test
     fun `GIVEN the VPN toggle failed with no or a non-proxy error THEN no error code is recorded`() {
         assertNull(Vpn.errorEncountered.testGetValue())
 
@@ -109,7 +183,10 @@ class IPProtectionTelemetryMiddlewareTest {
 
         store.dispatch(IPProtectionAction.ActivationAction.ToggleFailed(ActivationOperation.Activate))
         store.dispatch(
-            IPProtectionAction.ActivationAction.ToggleFailed(ActivationOperation.Activate, RuntimeException("boom"))
+            IPProtectionAction.ActivationAction.ToggleFailed(
+                ActivationOperation.Activate,
+                IPProtectionHandler.RequestError(errorCode = null, cause = RuntimeException("boom")),
+            )
         )
 
         val events = Vpn.errorEncountered.testGetValue()
@@ -125,7 +202,11 @@ class IPProtectionTelemetryMiddlewareTest {
         val store = createStore(initialStatus = AccountStatus.EnrolledAndEntitled)
 
         store.dispatch(IPProtectionAction.LocationAction.LocationSwitchFailed())
-        store.dispatch(IPProtectionAction.LocationAction.LocationSwitchFailed(RuntimeException("It's a null-pointer!")))
+        store.dispatch(
+            IPProtectionAction.LocationAction.LocationSwitchFailed(
+                IPProtectionHandler.RequestError(errorCode = null, cause = RuntimeException("It's a null-pointer!"))
+            )
+        )
 
         val events = Vpn.locationSwitchError.testGetValue()
         assertNotNull(events)
@@ -139,7 +220,11 @@ class IPProtectionTelemetryMiddlewareTest {
 
         val store = createStore(initialStatus = AccountStatus.EnrolledAndEntitled)
 
-        store.dispatch(IPProtectionAction.LocationAction.LocationUpdateFailed(RuntimeException("generic-error")))
+        store.dispatch(
+            IPProtectionAction.LocationAction.LocationUpdateFailed(
+                IPProtectionHandler.RequestError(errorCode = null, cause = RuntimeException("generic-error"))
+            )
+        )
 
         val events = Vpn.locationUpdateError.testGetValue()
         assertNotNull(events)
@@ -293,6 +378,39 @@ class IPProtectionTelemetryMiddlewareTest {
     }
 
     @Test
+    fun `GIVEN each auth provider WHEN a toggle, location switch or location list update fails THEN the error records that provider`() {
+        val expected =
+            mapOf(
+                CurrentAuthProvider.Unknown to "unknown",
+                CurrentAuthProvider.Fxa to "fxa",
+                CurrentAuthProvider.Gpi to "gpi",
+            )
+        assertEquals(
+            "Each CurrentAuthProvider records an auth_provider value. List it here and in every auth_provider " +
+                "description in the vpn category of app/metrics.yaml.",
+            CurrentAuthProvider.entries.toSet(),
+            expected.keys,
+        )
+
+        expected.keys.forEach { authProvider ->
+            val store = createStore(currentAuthProvider = authProvider)
+            store.dispatch(IPProtectionAction.ActivationAction.ToggleFailed(ActivationOperation.Activate))
+            store.dispatch(IPProtectionAction.LocationAction.LocationSwitchFailed())
+            store.dispatch(
+                IPProtectionAction.LocationAction.LocationUpdateFailed(
+                    IPProtectionHandler.RequestError(errorCode = null, cause = RuntimeException("generic-error"))
+                )
+            )
+        }
+
+        listOf(Vpn.errorEncountered, Vpn.locationSwitchError, Vpn.locationUpdateError).forEach { metric ->
+            val events = metric.testGetValue()
+            assertNotNull(events)
+            assertEquals(expected.values.toList(), events.map { it.extra?.get("auth_provider") })
+        }
+    }
+
+    @Test
     fun `GIVEN the user picks a location THEN the new country is recorded as a user action`() {
         val store = createStore(selectedLocation = Recommended)
 
@@ -344,7 +462,7 @@ class IPProtectionTelemetryMiddlewareTest {
     }
 
     @Test
-    fun `GIVEN a location switch fails THEN the revert back to the previous country is recorded`() {
+    fun `GIVEN a location switch fails THEN the error is recorded AND no location change is recorded for it`() {
         val store =
             createStore(
                 selectedLocation = Country(countryCode = "JP", available = true),
@@ -361,8 +479,8 @@ class IPProtectionTelemetryMiddlewareTest {
 
         val events = Vpn.locationChanged.testGetValue()
         assertNotNull(events)
-        assertEquals(listOf("FR", "JP"), events.map { it.extra?.get("to") })
-        assertEquals(listOf("user_action", "reset"), events.map { it.extra?.get("operation") })
+        assertEquals(listOf("FR"), events.map { it.extra?.get("to") })
+        assertEquals(listOf("user_action"), events.map { it.extra?.get("operation") })
         assertNotNull(Vpn.locationSwitchError.testGetValue())
     }
 
@@ -432,12 +550,36 @@ class IPProtectionTelemetryMiddlewareTest {
         assertEquals("enrolled_and_entitled", extra["account_state"])
     }
 
+    @Test
+    fun `GIVEN the VPN store the application builds WHEN the user turns the VPN on THEN the enabled by user event is recorded in Nimbus`() {
+        val eventStore = mockk<NimbusEventStore>(relaxed = true)
+        val context = mockk<Context>(relaxed = true)
+        every { context.components.nimbus.events } returns eventStore
+        val ipProtection =
+            IPProtection(
+                engine = mockk(relaxed = true),
+                browserStore = BrowserStore(),
+                syncStore = SyncStore(),
+                authSources = IPProtectionAuthSources(lazy { mockk() }, lazy { mockk() }),
+                lazyAppStore = lazy { mockk(relaxed = true) },
+                settings = mockk(relaxed = true),
+                context = context,
+            )
+
+        ipProtection.store.dispatch(
+            IPProtectionAction.ActivationAction.ProxyRequestStarted(ProxyRequest.Activate(countryCode = null))
+        )
+
+        verify(exactly = 1) { eventStore.recordEvent("vpn.enabled_by_user") }
+    }
+
     private fun createStore(
         initialStatus: AccountStatus = AccountStatus.Uninitialized,
         serviceStatus: ServiceState = ServiceState.Uninitialized,
         proxyStatus: ProxyStatus = Uninitialized,
         selectedLocation: Location = Recommended,
         locations: List<Location> = listOf(Recommended),
+        currentAuthProvider: CurrentAuthProvider = CurrentAuthProvider.Unknown,
     ) =
         IPProtectionStore(
             initialState =
@@ -445,6 +587,7 @@ class IPProtectionTelemetryMiddlewareTest {
                     accountState = AccountState(status = initialStatus),
                     serviceStatus = serviceStatus,
                     proxyStatus = proxyStatus,
+                    currentAuthProvider = currentAuthProvider,
                     locationState = LocationState(selectedLocation = selectedLocation, locations = locations),
                 ),
             middleware = listOf(middleware),

@@ -2,8 +2,6 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
 
-@file:OptIn(ExperimentalAndroidComponentsApi::class)
-
 package org.mozilla.fenix.components.menu
 
 import kotlinx.coroutines.CoroutineDispatcher
@@ -43,8 +41,10 @@ class IPProtectionMenuBinding(
 }
 
 /** Maps this [IPProtectionState] to the [IPProtectionMenuState] used to configure the menu item. */
+@OptIn(ExperimentalAndroidComponentsApi::class) // currentAuthProvider
 internal fun IPProtectionState.toMenuState() =
     IPProtectionMenuState(
         status = ipProtectionStatus,
         dataLimit = (usageQuota as? UsageQuota.Metered)?.max,
+        currentAuthProvider = currentAuthProvider,
     )

@@ -4,6 +4,7 @@
 
 package org.mozilla.fenix.translations
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -16,6 +17,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -23,8 +25,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.tooling.preview.PreviewParameter
 import androidx.compose.ui.unit.dp
@@ -32,13 +36,13 @@ import java.util.Locale
 import mozilla.components.compose.base.InfoCard
 import mozilla.components.compose.base.InfoType
 import mozilla.components.compose.base.button.IconButton
+import mozilla.components.compose.base.list.SwitchListItem
+import mozilla.components.compose.base.list.TextListItem
 import mozilla.components.compose.base.theme.PreviewThemeProvider
 import mozilla.components.compose.base.theme.Theme
 import mozilla.components.concept.engine.translate.TranslationError
 import mozilla.components.ui.icons.R as iconsR
 import org.mozilla.fenix.R
-import org.mozilla.fenix.compose.list.SwitchListItem
-import org.mozilla.fenix.compose.list.TextListItem
 import org.mozilla.fenix.theme.FirefoxTheme
 
 /**
@@ -84,31 +88,44 @@ fun TranslationOptionsDialog(
     if (showGlobalSettings) {
         TextListItem(
             label = stringResource(id = R.string.translation_option_bottom_sheet_translation_settings),
-            modifier = Modifier.padding(start = 56.dp).defaultMinSize(minHeight = 56.dp).wrapContentHeight(),
+            modifier = Modifier.wrapContentHeight(),
             onClick = {
                 onTranslationSettingsClicked()
             },
         )
     }
 
-    TextListItem(
-        label =
+    Text(
+        text =
             stringResource(
                 id = R.string.translation_option_bottom_sheet_about_translations,
-                formatArgs = arrayOf(stringResource(R.string.firefox)),
+                stringResource(R.string.firefox),
             ),
-        modifier = Modifier.fillMaxWidth().padding(start = 56.dp).defaultMinSize(minHeight = 56.dp).wrapContentHeight(),
-        onClick = { aboutTranslationClicked() },
+        modifier =
+            Modifier.fillMaxWidth()
+                .clickable(role = Role.Button) { aboutTranslationClicked() }
+                .padding(
+                    horizontal = FirefoxTheme.layout.space.dynamic200,
+                    vertical = FirefoxTheme.layout.space.static100,
+                )
+                .defaultMinSize(minHeight = FirefoxTheme.layout.size.static600)
+                .wrapContentHeight(),
+        style = FirefoxTheme.typography.body1.copy(textDecoration = TextDecoration.Underline),
+        color = MaterialTheme.colorScheme.tertiary,
     )
 
-    Spacer(modifier = Modifier.height(16.dp))
+    Spacer(modifier = Modifier.height(FirefoxTheme.layout.space.static200))
 }
 
 @Composable
 private fun TranslationPageSettingsErrorWarning() {
     val modifier =
         Modifier.fillMaxWidth()
-            .padding(start = 72.dp, end = 16.dp, bottom = 16.dp)
+            .padding(
+                start = FirefoxTheme.layout.space.dynamic200,
+                end = FirefoxTheme.layout.space.dynamic200,
+                bottom = FirefoxTheme.layout.space.static200,
+            )
             .defaultMinSize(minHeight = 56.dp)
             .wrapContentHeight()
 
@@ -125,7 +142,6 @@ private fun TranslationOptions(translationSwitchItem: TranslationSwitchItem) {
     SwitchListItem(
         label = translationSwitchItem.textLabel,
         checked = translationSwitchItem.isChecked,
-        modifier = Modifier.padding(start = 72.dp, end = 16.dp, top = 6.dp, bottom = 6.dp),
         description =
             if (translationSwitchItem.isChecked) {
                 translationSwitchItem.type.descriptionId?.let {
@@ -146,7 +162,9 @@ private fun TranslationOptions(translationSwitchItem: TranslationSwitchItem) {
     }
 
     if (translationSwitchItem.type.hasDivider) {
-        HorizontalDivider(Modifier.padding(top = 4.dp, bottom = 4.dp))
+        HorizontalDivider(
+            Modifier.padding(top = FirefoxTheme.layout.space.static100, bottom = FirefoxTheme.layout.space.static100)
+        )
     }
 }
 
@@ -154,12 +172,14 @@ private fun TranslationOptions(translationSwitchItem: TranslationSwitchItem) {
 private fun TranslationOptionsDialogHeader(onBackClicked: () -> Unit) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
-        modifier = Modifier.padding(end = 16.dp, start = 16.dp).defaultMinSize(minHeight = 56.dp),
+        modifier =
+            Modifier.padding(end = FirefoxTheme.layout.space.static200, start = FirefoxTheme.layout.space.static200)
+                .defaultMinSize(minHeight = 56.dp),
     ) {
         IconButton(
             onClick = { onBackClicked() },
             contentDescription = stringResource(R.string.etp_back_button_content_description),
-            modifier = Modifier.size(24.dp),
+            modifier = Modifier.size(FirefoxTheme.layout.size.static300),
         ) {
             Icon(
                 painter = painterResource(id = iconsR.drawable.mozac_ic_back_24),
@@ -167,10 +187,10 @@ private fun TranslationOptionsDialogHeader(onBackClicked: () -> Unit) {
             )
         }
 
-        Spacer(modifier = Modifier.width(32.dp))
+        Spacer(modifier = Modifier.width(FirefoxTheme.layout.space.static400))
 
         Text(
-            text = stringResource(id = R.string.translation_option_bottom_sheet_title_heading),
+            text = stringResource(id = R.string.translation_option_bottom_sheet_title_heading2),
             modifier = Modifier.weight(1f).semantics { heading() },
             style = FirefoxTheme.typography.headline7,
         )

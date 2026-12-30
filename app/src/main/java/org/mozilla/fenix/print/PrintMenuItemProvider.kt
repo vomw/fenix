@@ -36,21 +36,15 @@ class PrintMenuItemProvider(
     private val printContent: SessionUseCases.PrintContentUseCase,
 ) : MenuItemProvider {
     override val itemsFlow: StateFlow<List<MenuItem>> =
-        if (target == MenuTarget.CustomizeMenu) {
-            MutableStateFlow(listOf(DEFAULT_MENU_ITEM))
-        } else {
-            MutableStateFlow(
-                listOfNotNull(
-                    if (isAndroidAutomotiveAvailable) {
-                        null
-                    } else {
-                        DEFAULT_MENU_ITEM.copy(onClickEvent = MenuAction.PrintRequested)
-                    }
-                )
-            )
-        }
+        MutableStateFlow(
+            when {
+                isAndroidAutomotiveAvailable -> emptyList()
+                target == MenuTarget.CustomizeMenu -> listOf(DEFAULT_MENU_ITEM)
+                else -> listOf(DEFAULT_MENU_ITEM.copy(onClickEvent = MenuAction.PrintRequested))
+            }
+        )
 
-    override fun handles(event: MenuEvent) = event == MenuAction.PrintRequested
+    override fun handles(event: MenuEvent) = target != MenuTarget.Preview && (event == MenuAction.PrintRequested)
 
     override fun onEvent(event: MenuEvent, menu: MenuHost) {
         val tabId = target.browserSessionFrom(browserStore.state)?.id ?: return

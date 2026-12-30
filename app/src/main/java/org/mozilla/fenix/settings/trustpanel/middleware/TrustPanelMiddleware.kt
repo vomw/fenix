@@ -6,6 +6,7 @@ package org.mozilla.fenix.settings.trustpanel.middleware
 
 import androidx.activity.result.ActivityResultLauncher
 import androidx.core.net.toUri
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -25,8 +26,6 @@ import org.mozilla.fenix.settings.trustpanel.store.TrustPanelAction
 import org.mozilla.fenix.settings.trustpanel.store.TrustPanelState
 import org.mozilla.fenix.settings.trustpanel.store.WebsitePermission
 import org.mozilla.fenix.settings.trustpanel.store.WebsitePermissionsState
-import org.mozilla.fenix.trackingprotection.TrackerBuckets
-import org.mozilla.fenix.trackingprotection.TrackingProtectionCategory
 import org.mozilla.fenix.utils.Settings
 
 /**
@@ -43,6 +42,7 @@ import org.mozilla.fenix.utils.Settings
  * @param requestPermissionsLauncher Used to execute an ActivityResultContract to request runtime permissions.
  * @param onDismiss Callback invoked to dismiss the trust panel.
  * @param scope [CoroutineScope] used to launch coroutines.
+ * @param mainDispatcher [CoroutineDispatcher] used to request the QWAC status.
  */
 @Suppress("LongParameterList")
 class TrustPanelMiddleware(
@@ -55,6 +55,7 @@ class TrustPanelMiddleware(
     private val requestPermissionsLauncher: ActivityResultLauncher<Array<String>>,
     private val onDismiss: suspend () -> Unit,
     private val scope: CoroutineScope = CoroutineScope(Dispatchers.Main),
+    private val mainDispatcher: CoroutineDispatcher = Dispatchers.Main,
 ) : Middleware<TrustPanelState, TrustPanelAction> {
 
     override fun invoke(
@@ -71,22 +72,32 @@ class TrustPanelMiddleware(
             is TrustPanelAction.UpdateTrackersBlocked -> updateTrackersBlocked(currentState, action.trackerLogs, store)
             is TrustPanelAction.TogglePermission -> togglePermission(currentState, action.permission, store)
             is TrustPanelAction.UpdateAutoplayValue -> updateAutoplayValue(currentState, action.autoplayValue, store)
-            is TrustPanelAction.RequestQWAC -> requestQwac(currentState, store)
+            is TrustPanelAction.RequestQwac -> requestQwac(currentState, store)
             else -> Unit
         }
 
         next(action)
+
+        if (
+            action is TrustPanelAction.UpdateSecurityInfo &&
+                action.certificate != null &&
+                action.certificate != currentState.websiteInfoState.certificate
+        ) {
+            store.dispatch(TrustPanelAction.RequestQwac)
+        }
     }
 
     private fun requestQwac(
         currentState: TrustPanelState,
         store: Store<TrustPanelState, TrustPanelAction>,
-    ) =
-        scope.launch(Dispatchers.Main) {
-            currentState.sessionState?.engineState?.engineSession?.qwacStatus { cert ->
-                store.dispatch(TrustPanelAction.UpdateQWAC(cert))
+    ) {
+        val certificate = currentState.websiteInfoState.certificate
+        scope.launch(mainDispatcher) {
+            currentState.sessionState?.engineState?.engineSession?.qwacStatus { qwac ->
+                store.dispatch(TrustPanelAction.UpdateQwac(qwac = qwac, forCertificate = certificate))
             }
         }
+    }
 
     private fun toggleTrackingProtection(currentState: TrustPanelState) = scope.launch {
         currentState.sessionState?.let { session ->
@@ -180,10 +191,7 @@ class TrustPanelMiddleware(
             val updatedSitePermissions: SitePermissions
 
             if (currentState.sitePermissions == null) {
-                val origin =
-                    requireNotNull(session.content.url.getOrigin()) {
-                        "An origin is required to change a autoplay settings from the door hanger"
-                    }
+                val origin = session.content.url.getOrigin() ?: return@launch
                 updatedSitePermissions =
                     settings
                         .getSitePermissionsCustomSettingsRules()
@@ -217,8 +225,3 @@ class TrustPanelMiddleware(
     private fun WebsitePermissionsState.getAutoplayValue() =
         (this[org.mozilla.fenix.settings.PhoneFeature.AUTOPLAY] as? WebsitePermission.Autoplay)?.autoplayValue
 }
-
-private fun TrackerBuckets.numberOfTrackersBlocked() =
-    TrackingProtectionCategory.entries.sumOf { trackingProtectionCategory ->
-        this.get(trackingProtectionCategory, true).size
-    }

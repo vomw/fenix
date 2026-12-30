@@ -95,6 +95,7 @@ import org.mozilla.fenix.components.appstate.VoiceSearchAction.VoiceInputRequest
 import org.mozilla.fenix.components.appstate.VoiceSearchAction.VoiceInputRequested
 import org.mozilla.fenix.components.lens.CameraMode
 import org.mozilla.fenix.components.metrics.MetricsUtils
+import org.mozilla.fenix.components.metrics.toSearchAccessPoint
 import org.mozilla.fenix.components.search.BOOKMARKS_SEARCH_ENGINE_ID
 import org.mozilla.fenix.components.search.HISTORY_SEARCH_ENGINE_ID
 import org.mozilla.fenix.components.search.TABS_SEARCH_ENGINE_ID
@@ -166,6 +167,7 @@ class BrowserToolbarSearchMiddleware(
     private var observeLensFlowEndJob: Job? = null
     private var observeVoiceInputJob: Job? = null
     private var updateAutocompleteJob: Job? = null
+    private var cachedSpeechRecognitionAvailability: Boolean? = null
 
     override fun invoke(
         store: Store<BrowserToolbarState, BrowserToolbarAction>,
@@ -184,6 +186,7 @@ class BrowserToolbarSearchMiddleware(
             }
 
             is EnterEditMode -> {
+                cachedSpeechRecognitionAvailability = null
                 refreshConfigurationAfterSearchEngineChange(
                     store = store,
                     searchEngine = this.reconcileSelectedEngine(),
@@ -215,7 +218,7 @@ class BrowserToolbarSearchMiddleware(
 
     private fun handleCommitingUrl(url: String) {
         // Do not load URL if application search engine is selected.
-        if (reconcileSelectedEngine()?.type == SearchEngine.Type.APPLICATION) {
+        if (reconcileSelectedEngine()?.type == APPLICATION) {
             return
         }
 
@@ -342,23 +345,24 @@ class BrowserToolbarSearchMiddleware(
 
         navController.navigate(NavGraphDirections.actionGlobalBrowser())
 
+        val searchAccessPoint =
+            when (appStore.state.searchState.searchAccessPoint) {
+                MetricsUtils.Source.NONE -> MetricsUtils.Source.ACTION
+                else -> appStore.state.searchState.searchAccessPoint
+            }
+
         components.useCases.fenixBrowserUseCases.loadUrlOrSearch(
             searchTermOrURL = text,
             newTab = newTab,
             forceSearch = !isDefaultEngine,
             private = browsingModeManager.mode.isPrivate,
             searchEngine = searchEngine,
+            accessPoint = searchAccessPoint.toSearchAccessPoint(),
         )
 
         if (text.isUrl() || searchEngine == null) {
             Events.enteredUrl.record(Events.EnteredUrlExtra(autocomplete = false))
         } else {
-            val searchAccessPoint =
-                when (appStore.state.searchState.searchAccessPoint) {
-                    MetricsUtils.Source.NONE -> MetricsUtils.Source.ACTION
-                    else -> appStore.state.searchState.searchAccessPoint
-                }
-
             MetricsUtils.recordSearchMetrics(
                 searchEngine,
                 isDefaultEngine,
@@ -517,15 +521,12 @@ class BrowserToolbarSearchMiddleware(
     private fun updateSearchEndPageActions(
         store: Store<BrowserToolbarState, BrowserToolbarAction>,
         selectedSearchEngine: SearchEngine? = reconcileSelectedEngine(),
-    ) =
-        store.dispatch(
-            SearchActionsEndUpdated(
-                buildSearchEndPageActions(
-                    store.state.editState.query.current,
-                    selectedSearchEngine,
-                )
-            )
-        )
+    ) {
+        val actions = buildSearchEndPageActions(store.state.editState.query.current, selectedSearchEngine)
+        if (actions != store.state.editState.editActionsEnd) {
+            store.dispatch(SearchActionsEndUpdated(actions))
+        }
+    }
 
     private fun buildSearchEndPageActions(
         queryText: String,
@@ -533,7 +534,7 @@ class BrowserToolbarSearchMiddleware(
     ): List<Action> = buildList {
         val isValidSearchEngine = selectedSearchEngine?.isGeneral == true || selectedSearchEngine?.type == CUSTOM
 
-        if (settings.shouldShowVoiceSearch && isSpeechRecognitionAvailable()) {
+        if (settings.shouldShowVoiceSearch && isSpeechRecognitionAvailableForSearch()) {
             add(
                 ActionButtonRes(
                     drawableResId = iconsR.drawable.mozac_ic_microphone_24,
@@ -674,6 +675,14 @@ class BrowserToolbarSearchMiddleware(
                 }
         }
     }
+
+    /**
+     * Returns whether speech recognition is available. The system is asked once and the answer is kept until the
+     * toolbar next enters edit mode.
+     */
+    private fun isSpeechRecognitionAvailableForSearch(): Boolean =
+        cachedSpeechRecognitionAvailability
+            ?: isSpeechRecognitionAvailable().also { cachedSpeechRecognitionAvailability = it }
 
     @VisibleForTesting
     internal fun isSpeechRecognitionAvailable() =

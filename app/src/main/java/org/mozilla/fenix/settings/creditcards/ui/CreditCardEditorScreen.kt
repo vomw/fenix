@@ -11,14 +11,14 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.InputTransformation
+import androidx.compose.foundation.text.input.byValue
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -52,10 +52,14 @@ import mozilla.components.compose.base.button.FilledButton
 import mozilla.components.compose.base.button.IconButton
 import mozilla.components.compose.base.button.OutlinedButton
 import mozilla.components.compose.base.menu.MenuItem
+import mozilla.components.compose.base.modifier.safeImePadding
 import mozilla.components.compose.base.text.Text
+import mozilla.components.compose.base.textfield.SecureTextField
 import mozilla.components.compose.base.textfield.TextField
+import mozilla.components.compose.base.textfield.rememberSyncedTextFieldState
 import mozilla.components.compose.base.theme.ThemedValue
 import mozilla.components.compose.base.theme.ThemedValueProvider
+import mozilla.components.support.utils.CreditCardNetworkType
 import mozilla.components.ui.icons.R as iconsR
 import org.mozilla.fenix.R
 import org.mozilla.fenix.settings.creditcards.ui.CreditCardEditorAction.DeleteDialogAction
@@ -99,6 +103,7 @@ fun CreditCardEditorScreen(store: CreditCardEditorStore) {
     ) {
         if (state.showDeleteDialog) {
             DeleteCreditCardDialog(
+                isPerDeviceSyncCopyEnabled = state.isPerDeviceSyncCopyEnabled,
                 onCancel = {
                     store.dispatch(DeleteDialogAction.Cancel)
                 },
@@ -126,6 +131,12 @@ fun CreditCardEditorScreen(store: CreditCardEditorStore) {
                 onYearSelected = { year ->
                     store.dispatch(FieldChanged.YearSelected(year))
                 },
+                onSecurityCodeChanged = { securityCode ->
+                    store.dispatch(FieldChanged.SecurityCodeChanged(securityCode))
+                },
+                onSecurityCodeCleared = {
+                    store.dispatch(FieldChanged.SecurityCodeCleared)
+                },
                 onDeleteClicked = {
                     store.dispatch(CreditCardEditorAction.DeleteClicked)
                 },
@@ -140,7 +151,6 @@ fun CreditCardEditorScreen(store: CreditCardEditorStore) {
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class) // TopAppBar
 @Composable
 private fun EditorTopBar(
     modifier: Modifier = Modifier,
@@ -213,6 +223,8 @@ private fun EditorContent(
     onNameOnCardChanged: (String) -> Unit = {},
     onMonthSelected: (Int) -> Unit = {},
     onYearSelected: (Int) -> Unit = {},
+    onSecurityCodeChanged: (String) -> Unit = {},
+    onSecurityCodeCleared: () -> Unit = {},
     onDeleteClicked: () -> Unit = {},
     onCancelClicked: () -> Unit = {},
     onSaveClicked: () -> Unit = {},
@@ -222,7 +234,7 @@ private fun EditorContent(
             Modifier.widthIn(max = FirefoxTheme.layout.size.containerMaxWidth)
                 .verticalScroll(rememberScrollState())
                 .padding(FirefoxTheme.layout.space.static200)
-                .imePadding(),
+                .safeImePadding(),
         verticalArrangement = Arrangement.spacedBy(FirefoxTheme.layout.space.static200),
     ) {
         val focusRequester = remember { FocusRequester() }
@@ -239,7 +251,7 @@ private fun EditorContent(
                     .focusRequester(focusRequester),
             errorText = stringResource(R.string.credit_cards_number_validation_error_message_2),
             label = stringResource(R.string.credit_cards_card_number),
-            isError = state.showCardNumberError,
+            isError = CreditCardEditorError.CardNumber in state.errors,
             keyboardOptions =
                 KeyboardOptions(
                     keyboardType = KeyboardType.Number,
@@ -256,7 +268,7 @@ private fun EditorContent(
                 },
             errorText = stringResource(R.string.credit_cards_name_on_card_validation_error_message_2),
             label = stringResource(R.string.credit_cards_name_on_card),
-            isError = state.showNameOnCardError,
+            isError = CreditCardEditorError.NameOnCard in state.errors,
             value = state.nameOnCard,
             onValueChange = onNameOnCardChanged,
         )
@@ -269,6 +281,16 @@ private fun EditorContent(
             onMonthSelected = onMonthSelected,
             onYearSelected = onYearSelected,
         )
+
+        if (state.showSecurityCodeField) {
+            SecurityCodeField(
+                securityCode = state.securityCode,
+                isError = CreditCardEditorError.SecurityCode in state.errors,
+                isAmexCard = state.isAmexCard(),
+                onSecurityCodeChanged = onSecurityCodeChanged,
+                onSecurityCodeCleared = onSecurityCodeCleared,
+            )
+        }
 
         ButtonsRow(
             inEditMode = state.inEditMode,
@@ -314,6 +336,47 @@ private fun ExpirationDateRow(
             onItemSelected = onYearSelected,
         )
     }
+}
+
+@Composable
+private fun SecurityCodeField(
+    securityCode: String,
+    isError: Boolean,
+    isAmexCard: Boolean,
+    onSecurityCodeChanged: (String) -> Unit,
+    onSecurityCodeCleared: () -> Unit,
+) {
+    SecureTextField(
+        state = rememberSyncedTextFieldState(value = securityCode, onValueChange = onSecurityCodeChanged),
+        modifier =
+            Modifier.fillMaxWidth().testTag(CreditCardEditorTestTags.SECURITY_CODE_FIELD).semantics {
+                contentDataType = ContentDataType.None
+            },
+        label = stringResource(R.string.credit_cards_cvv_optional),
+        placeholder = "",
+        isError = isError,
+        errorText =
+            if (isAmexCard) {
+                stringResource(R.string.credit_cards_cvv_amex_validation_error_message)
+            } else {
+                stringResource(R.string.credit_cards_cvv_validation_error_message)
+            },
+        trailingIcon =
+            if (securityCode.isNotEmpty()) {
+                { CrossTextFieldButton(onTrailingIconClick = onSecurityCodeCleared) }
+            } else {
+                null
+            },
+        inputTransformation =
+            InputTransformation.byValue { _, proposed ->
+                proposed.filter { it.isDigit() }.take(CreditCardNetworkType.MAX_SECURITY_CODE_LENGTH)
+            },
+        keyboardOptions =
+            KeyboardOptions(
+                keyboardType = KeyboardType.NumberPassword,
+                imeAction = ImeAction.Done,
+            ),
+    )
 }
 
 @Composable
@@ -407,13 +470,19 @@ private data class CreditCardEditorPreviewState(
     val selectedExpiryYearIndex: Int = 2,
     val inEditMode: Boolean = false,
     val showDeleteDialog: Boolean = false,
+    val securityCode: String = "",
+    val errors: Set<CreditCardEditorError> = emptySet(),
 )
 
 private class CreditCardEditorPreviewProvider :
     ThemedValueProvider<CreditCardEditorPreviewState>(
         sequenceOf(
             CreditCardEditorPreviewState(),
-            CreditCardEditorPreviewState(inEditMode = true),
+            CreditCardEditorPreviewState(inEditMode = true, securityCode = "123"),
+            CreditCardEditorPreviewState(
+                securityCode = "12",
+                errors = setOf(CreditCardEditorError.SecurityCode),
+            ),
             CreditCardEditorPreviewState(inEditMode = true, showDeleteDialog = true),
         )
     )
@@ -434,6 +503,9 @@ private fun CreditCardEditorScreenPreview(
             selectedExpiryYearIndex = state.value.selectedExpiryYearIndex,
             inEditMode = state.value.inEditMode,
             showDeleteDialog = state.value.showDeleteDialog,
+            showSecurityCodeField = true,
+            securityCode = state.value.securityCode,
+            errors = state.value.errors,
         )
     FirefoxTheme(state.theme) {
         CreditCardEditorScreen(store = CreditCardEditorStore(initialState = uiState))

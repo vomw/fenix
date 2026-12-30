@@ -33,11 +33,11 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.tooling.preview.PreviewParameter
 import androidx.compose.ui.unit.dp
 import mozilla.components.compose.base.annotation.FlexibleWindowPreview
+import mozilla.components.compose.base.list.RadioButtonListItem
 import mozilla.components.compose.base.theme.PreviewThemeProvider
 import mozilla.components.compose.base.theme.Theme
 import mozilla.components.ui.icons.R as iconsR
 import org.mozilla.fenix.R
-import org.mozilla.fenix.compose.list.RadioButtonListItem
 import org.mozilla.fenix.theme.FirefoxTheme
 
 /**
@@ -67,7 +67,8 @@ fun MicrosurveyContent(
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         shape = MaterialTheme.shapes.small,
         colors = CardDefaults.cardColors(containerColor = backgroundColor),
-        modifier = Modifier.wrapContentHeight().fillMaxWidth().padding(horizontal = 16.dp),
+        modifier =
+            Modifier.wrapContentHeight().fillMaxWidth().padding(horizontal = FirefoxTheme.layout.space.static200),
     ) {
         Column {
             Header(icon, iconTint, question)
@@ -97,17 +98,17 @@ fun MicrosurveyContent(
 @Composable
 private fun Header(icon: Int, iconTint: Color?, question: String) {
     Row(
-        modifier = Modifier.padding(16.dp),
+        modifier = Modifier.padding(FirefoxTheme.layout.space.static200),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(
             painter = painterResource(icon),
             contentDescription = stringResource(id = R.string.microsurvey_feature_icon_content_description),
-            modifier = Modifier.size(24.dp),
+            modifier = Modifier.size(FirefoxTheme.layout.size.static300),
             tint = iconTint ?: Color.Unspecified,
         )
 
-        Spacer(modifier = Modifier.width(16.dp))
+        Spacer(modifier = Modifier.width(FirefoxTheme.layout.space.static200))
 
         Text(
             text = question,

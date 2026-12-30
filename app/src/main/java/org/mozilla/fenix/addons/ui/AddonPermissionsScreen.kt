@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Surface
@@ -20,14 +21,15 @@ import mozilla.components.compose.base.InfoCard
 import mozilla.components.compose.base.InfoType
 import mozilla.components.compose.base.LinkText
 import mozilla.components.compose.base.LinkTextState
+import mozilla.components.compose.base.list.SwitchListItem
+import mozilla.components.compose.base.list.TextListItem
 import mozilla.components.feature.addons.Addon
 import mozilla.components.feature.addons.Addon.Companion.isAllURLsPermission
 import mozilla.components.feature.addons.Addon.Permission
 import mozilla.components.feature.addons.R as addonsR
+import mozilla.components.feature.addons.ui.PendingExtensionUpdateBanner
 import org.mozilla.fenix.R
 import org.mozilla.fenix.addons.AddonPermissionsUpdateRequest
-import org.mozilla.fenix.compose.list.SwitchListItem
-import org.mozilla.fenix.compose.list.TextListItem
 import org.mozilla.fenix.compose.settings.SettingsSectionHeader
 import org.mozilla.fenix.theme.FirefoxTheme
 
@@ -50,6 +52,9 @@ fun AddonPermissionsScreen(
     requiredDataCollectionPermissions: List<String> = emptyList(),
     hasNoneDataCollection: Boolean = false,
     optionalDataCollectionPermissions: List<Addon.LocalizedPermission> = emptyList(),
+    hasPendingUpdate: Boolean = false,
+    onReviewUpdateClick: () -> Unit = {},
+    onCancelUpdateClick: () -> Unit = {},
 ) {
     Surface {
         val hasNoPermission =
@@ -63,7 +68,9 @@ fun AddonPermissionsScreen(
         // Early return with a "no permissions required" message when the add-on doesn't have any permission that we can
         // list in this screen.
         if (hasNoPermission) {
-            return@Surface LazyColumn(modifier = Modifier.padding(vertical = 8.dp)) {
+            return@Surface LazyColumn(modifier = Modifier.padding(vertical = FirefoxTheme.layout.space.static100)) {
+                pendingUpdateItem(hasPendingUpdate, onReviewUpdateClick, onCancelUpdateClick)
+
                 item {
                     TextListItem(
                         label = stringResource(R.string.addons_does_not_require_permissions),
@@ -81,7 +88,9 @@ fun AddonPermissionsScreen(
             }
         }
 
-        LazyColumn(modifier = modifier.padding(vertical = 8.dp)) {
+        LazyColumn(modifier = modifier.padding(vertical = FirefoxTheme.layout.space.static100)) {
+            pendingUpdateItem(hasPendingUpdate, onReviewUpdateClick, onCancelUpdateClick)
+
             if (permissions.isNotEmpty()) {
                 // Required Permissions Header
                 item {
@@ -130,7 +139,8 @@ fun AddonPermissionsScreen(
                     // Hide <all_urls> permission and use the all_urls toggle instead
                     if (!optionalPermission.permission.isAllURLsPermission()) {
                         OptionalPermissionSwitch(
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+                            modifier =
+                                Modifier.padding(horizontal = FirefoxTheme.layout.space.static200, vertical = 6.dp),
                             localizedPermission = optionalPermission,
                             type = OptionalPermissionType.PERMISSION,
                             addOptionalPermission = onAddOptionalPermissions,
@@ -150,7 +160,8 @@ fun AddonPermissionsScreen(
                     // Also hide permissions that match all_urls because they are replaced by the all_urls toggle.
                     if (!originPermission.permission.isAllURLsPermission()) {
                         OptionalPermissionSwitch(
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+                            modifier =
+                                Modifier.padding(horizontal = FirefoxTheme.layout.space.static200, vertical = 6.dp),
                             localizedPermission = originPermission,
                             type = OptionalPermissionType.ORIGIN,
                             isEnabled = !isAllSitesEnabled,
@@ -197,7 +208,7 @@ fun AddonPermissionsScreen(
                     key = { it.localizedName },
                 ) { optionalPermission ->
                     OptionalPermissionSwitch(
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+                        modifier = Modifier.padding(horizontal = FirefoxTheme.layout.space.static200, vertical = 6.dp),
                         localizedPermission = optionalPermission,
                         type = OptionalPermissionType.DATA_COLLECTION,
                         addOptionalPermission = onAddOptionalPermissions,
@@ -213,6 +224,28 @@ fun AddonPermissionsScreen(
             item {
                 LearnMoreItem(learnMoreUrl, onLearnMoreClick)
             }
+        }
+    }
+}
+
+private fun LazyListScope.pendingUpdateItem(
+    hasPendingUpdate: Boolean,
+    onReviewUpdateClick: () -> Unit,
+    onCancelUpdateClick: () -> Unit,
+) {
+    if (hasPendingUpdate) {
+        item {
+            PendingExtensionUpdateBanner(
+                message =
+                    stringResource(addonsR.string.mozac_feature_addons_update_requires_new_settings_this_extension),
+                onReviewClick = onReviewUpdateClick,
+                onCancelClick = onCancelUpdateClick,
+                modifier =
+                    Modifier.padding(
+                        horizontal = FirefoxTheme.layout.space.static200,
+                        vertical = FirefoxTheme.layout.space.static100,
+                    ),
+            )
         }
     }
 }
@@ -233,7 +266,7 @@ private fun DataCollectionPermission(
                 )
             },
         maxLabelLines = Int.MAX_VALUE,
-        modifier = Modifier.padding(vertical = 8.dp),
+        modifier = Modifier.padding(vertical = FirefoxTheme.layout.space.static100),
     )
 }
 
@@ -250,7 +283,7 @@ private fun AllSitesToggle(
     SwitchListItem(
         label = stringResource(R.string.addons_permissions_allow_for_all_sites),
         checked = enabledAllowForAll,
-        modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+        modifier = Modifier.padding(horizontal = FirefoxTheme.layout.space.static200, vertical = 6.dp),
         maxLabelLines = Int.MAX_VALUE,
         description = stringResource(R.string.addons_permissions_allow_for_all_sites_subtitle),
         maxDescriptionLines = Int.MAX_VALUE,
@@ -266,7 +299,14 @@ private fun AllSitesToggle(
 
 @Composable
 private fun SectionHeader(label: String) {
-    Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+    Row(
+        modifier =
+            Modifier.fillMaxWidth()
+                .padding(
+                    horizontal = FirefoxTheme.layout.space.static200,
+                    vertical = FirefoxTheme.layout.space.static100,
+                )
+    ) {
         SettingsSectionHeader(text = label)
     }
 }
@@ -283,7 +323,7 @@ private fun LearnMoreItem(learnMoreUrl: String, onLearnMoreClick: (String) -> Un
             },
         )
 
-    Row(modifier = Modifier.fillMaxWidth().padding(16.dp)) {
+    Row(modifier = Modifier.fillMaxWidth().padding(FirefoxTheme.layout.space.static200)) {
         LinkText(
             text = learnMoreText,
             linkTextStates = listOf(learnMoreState),
@@ -343,7 +383,8 @@ private fun OptionalPermissionSwitch(
     if (localizedPermission.permission.name == "userScripts") {
         InfoCard(
             type = InfoType.Warning,
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
+            modifier =
+                Modifier.fillMaxWidth().padding(horizontal = FirefoxTheme.layout.space.static200, vertical = 6.dp),
             description = stringResource(addonsR.string.mozac_feature_addons_permissions_user_scripts_extra_warning),
         )
     }

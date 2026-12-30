@@ -19,7 +19,9 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.test.runTest
 import mozilla.components.browser.state.action.SearchAction
 import mozilla.components.browser.state.search.RegionState
+import mozilla.components.browser.state.search.SearchAccessPoint
 import mozilla.components.browser.state.search.SearchEngine
+import mozilla.components.browser.state.search.SearchEngineAccessPoint
 import mozilla.components.browser.state.state.BrowserState
 import mozilla.components.browser.state.state.SearchState
 import mozilla.components.browser.state.state.createTab
@@ -40,7 +42,6 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.mozilla.fenix.GleanMetrics.Events
 import org.mozilla.fenix.GleanMetrics.Pings
-import org.mozilla.fenix.GleanMetrics.ShortcutsLibrary
 import org.mozilla.fenix.GleanMetrics.TopSites
 import org.mozilla.fenix.R
 import org.mozilla.fenix.components.Analytics
@@ -52,7 +53,6 @@ import org.mozilla.fenix.ext.components
 import org.mozilla.fenix.helpers.FenixGleanTestRule
 import org.mozilla.fenix.home.topsites.AddShortcutEntryPoint
 import org.mozilla.fenix.home.topsites.AddShortcutSource
-import org.mozilla.fenix.home.topsites.ShortcutsFragmentDirections
 import org.mozilla.fenix.settings.SupportUtils
 import org.mozilla.fenix.utils.Settings
 
@@ -90,6 +90,18 @@ class DefaultTopSiteControllerTest {
             type = SearchEngine.Type.BUNDLED,
             resultUrls = listOf("https://www.google.com/?q={searchTerms}"),
             suggestUrl = "https://www.google.com/",
+        )
+
+    private val googleSearchEngineWithTopSiteAccessPoint =
+        googleSearchEngine.copy(
+            accessPoints =
+                mapOf(
+                    SearchAccessPoint.TOPSITE to
+                        SearchEngineAccessPoint(
+                            resultUrls = listOf("https://www.google.com/?q={searchTerms}"),
+                            partnerCode = "firefox-b-t",
+                        )
+                )
         )
 
     private val duckDuckGoSearchEngine =
@@ -202,66 +214,6 @@ class DefaultTopSiteControllerTest {
                     private = false,
                 )
             }
-        }
-
-    @Test
-    fun `GIVEN current destination is the shortcuts fragment WHEN a top site is selected THEN open top site in a new tab`() =
-        runTest {
-            every { navController.currentDestination } returns
-                mockk {
-                    every { id } returns R.id.shortcutsFragment
-                }
-
-            val topSite =
-                TopSite.Default(
-                    id = 1L,
-                    title = "Mozilla",
-                    url = "mozilla.org",
-                    createdAt = 0,
-                )
-            val controller = spyk(createController(this, source = TopSitesSource.SHORTCUTS_LIBRARY))
-
-            every { controller.getAvailableSearchEngines() } returns listOf(searchEngine)
-
-            controller.handleSelectTopSite(topSite, position = 0)
-
-            verify {
-                navController.navigate(ShortcutsFragmentDirections.actionShortcutsFragmentToBrowserFragment())
-                tabsUseCases.addTab.invoke(
-                    url = topSite.url,
-                    selectTab = true,
-                    startLoading = true,
-                )
-            }
-        }
-
-    @Test
-    fun `GIVEN the shortcuts library source WHEN a top site is selected THEN record telemetry with the shortcuts library source`() =
-        runTest {
-            val topSite =
-                TopSite.Default(
-                    id = 1L,
-                    title = "Mozilla",
-                    url = "mozilla.org",
-                    createdAt = 0,
-                )
-            val controller = spyk(createController(this, source = TopSitesSource.SHORTCUTS_LIBRARY))
-
-            every { controller.getAvailableSearchEngines() } returns listOf(searchEngine)
-
-            controller.handleSelectTopSite(topSite, position = 0)
-
-            assertNotNull(TopSites.openInNewTab.testGetValue())
-            assertEquals(
-                "shortcuts_library",
-                TopSites.openInNewTab.testGetValue()!!.single().extra!!["source"],
-            )
-
-            assertNotNull(TopSites.openDefault.testGetValue())
-            assertEquals(
-                "shortcuts_library",
-                TopSites.openDefault.testGetValue()!!.single().extra!!["source"],
-            )
         }
 
     @Test
@@ -436,7 +388,7 @@ class DefaultTopSiteControllerTest {
     @Test
     fun handleSelectGoogleDefaultTopSiteUS() = runTest {
         val topSite =
-            TopSite.Default(
+            TopSite.DefaultPinned(
                 id = 1L,
                 title = "Google",
                 url = SupportUtils.GOOGLE_URL,
@@ -476,9 +428,118 @@ class DefaultTopSiteControllerTest {
     }
 
     @Test
-    fun handleSelectGoogleDefaultTopSiteXX() = runTest {
+    fun `GIVEN the engine has a topsite partner code WHEN the Google top site is selected THEN it is used`() = runTest {
         val topSite =
             TopSite.Default(
+                id = 1L,
+                title = "Google",
+                url = SupportUtils.GOOGLE_URL,
+                createdAt = 0,
+            )
+        val controller = spyk(createController(this))
+
+        every { controller.getAvailableSearchEngines() } returns listOf(googleSearchEngineWithTopSiteAccessPoint)
+
+        store.dispatch(SearchAction.SetRegionAction(RegionState("US", "US")))
+
+        controller.handleSelectTopSite(topSite, position = 0)
+
+        verify {
+            tabsUseCases.addTab.invoke(
+                url = "https://www.google.com/webhp?client=firefox-b-t&channel=ts",
+                selectTab = true,
+                startLoading = true,
+            )
+        }
+    }
+
+    @Test
+    fun `GIVEN the engine has no topsite partner code WHEN the Google top site is selected THEN the region URL is used`() =
+        runTest {
+            val topSite =
+                TopSite.Default(
+                    id = 1L,
+                    title = "Google",
+                    url = SupportUtils.GOOGLE_URL,
+                    createdAt = 0,
+                )
+            val controller = spyk(createController(this))
+
+            every { controller.getAvailableSearchEngines() } returns listOf(googleSearchEngine)
+
+            store.dispatch(SearchAction.SetRegionAction(RegionState("US", "US")))
+
+            controller.handleSelectTopSite(topSite, position = 0)
+
+            verify {
+                tabsUseCases.addTab.invoke(
+                    url = SupportUtils.GOOGLE_US_URL,
+                    selectTab = true,
+                    startLoading = true,
+                )
+            }
+        }
+
+    @Test
+    fun `GIVEN homepage as new tab and a topsite partner code WHEN the Google top site is selected THEN it is used`() =
+        runTest {
+            val topSite =
+                TopSite.Default(
+                    id = 1L,
+                    title = "Google",
+                    url = SupportUtils.GOOGLE_URL,
+                    createdAt = 0,
+                )
+            val controller = spyk(createController(this))
+
+            every { controller.getAvailableSearchEngines() } returns listOf(googleSearchEngineWithTopSiteAccessPoint)
+            every { settings.enableHomepageAsNewTab } returns true
+
+            store.dispatch(SearchAction.SetRegionAction(RegionState("US", "US")))
+
+            controller.handleSelectTopSite(topSite, position = 0)
+
+            verify {
+                fenixBrowserUseCases.loadUrlOrSearch(
+                    searchTermOrURL = "https://www.google.com/webhp?client=firefox-b-t&channel=ts",
+                    newTab = false,
+                    private = false,
+                )
+            }
+        }
+
+    @Test
+    fun `GIVEN homepage as new tab and no topsite partner code WHEN the Google top site is selected THEN the region URL is used`() =
+        runTest {
+            val topSite =
+                TopSite.Default(
+                    id = 1L,
+                    title = "Google",
+                    url = SupportUtils.GOOGLE_URL,
+                    createdAt = 0,
+                )
+            val controller = spyk(createController(this))
+
+            every { controller.getAvailableSearchEngines() } returns listOf(googleSearchEngine)
+            every { settings.enableHomepageAsNewTab } returns true
+
+            store.dispatch(SearchAction.SetRegionAction(RegionState("US", "US")))
+
+            controller.handleSelectTopSite(topSite, position = 0)
+
+            verify {
+                fenixBrowserUseCases.loadUrlOrSearch(
+                    searchTermOrURL = SupportUtils.GOOGLE_US_URL,
+                    newTab = false,
+                    private = false,
+                )
+            }
+        }
+
+    @Test
+    fun handleSelectGoogleDefaultTopSiteXX() = runTest {
+        val topSite =
+            TopSite.DefaultPinned(
                 id = 1L,
                 title = "Google",
                 url = SupportUtils.GOOGLE_URL,
@@ -522,7 +583,7 @@ class DefaultTopSiteControllerTest {
         assertNull(Events.performedSearch.testGetValue())
 
         val topSite =
-            TopSite.Default(
+            TopSite.DefaultPinned(
                 id = 1L,
                 title = "Google",
                 url = SupportUtils.GOOGLE_URL,
@@ -961,60 +1022,10 @@ class DefaultTopSiteControllerTest {
         }
 
     @Test
-    fun `GIVEN the shortcuts library source WHEN a provided top site is clicked THEN record contile_click with the shortcuts library source`() =
-        runTest {
-            val controller = spyk(createController(this, source = TopSitesSource.SHORTCUTS_LIBRARY))
-            val topSite =
-                TopSite.Provided(
-                    id = 3,
-                    title = "Mozilla",
-                    url = "https://mozilla.com",
-                    clickUrl = "https://mozilla.com/click",
-                    imageUrl = "https://test.com/image2.jpg",
-                    impressionUrl = "https://mozilla.com/impression",
-                    createdAt = 3,
-                )
-
-            every { controller.getAvailableSearchEngines() } returns listOf(searchEngine)
-
-            assertNull(TopSites.contileClick.testGetValue())
-
-            controller.handleSelectTopSite(topSite, position = 0)
-
-            val event = TopSites.contileClick.testGetValue()!!
-            assertEquals(1, event.size)
-            assertEquals("shortcuts_library", event[0].extra!!["source"])
-        }
-
-    @Test
-    fun `GIVEN the shortcuts library source WHEN a provided top site is seen THEN record contile_impression with the shortcuts library source`() =
-        runTest {
-            val controller = spyk(createController(this, source = TopSitesSource.SHORTCUTS_LIBRARY))
-            val topSite =
-                TopSite.Provided(
-                    id = 3,
-                    title = "Mozilla",
-                    url = "https://mozilla.com",
-                    clickUrl = "https://mozilla.com/click",
-                    imageUrl = "https://test.com/image2.jpg",
-                    impressionUrl = "https://mozilla.com/impression",
-                    createdAt = 3,
-                )
-
-            assertNull(TopSites.contileImpression.testGetValue())
-
-            controller.handleTopSiteImpression(topSite, position = 0)
-
-            val event = TopSites.contileImpression.testGetValue()!!
-            assertEquals(1, event.size)
-            assertEquals("shortcuts_library", event[0].extra!!["source"])
-        }
-
-    @Test
     fun `WHEN the default Google top site is removed THEN the correct metric is recorded`() = runTest {
         val controller = spyk(createController(this))
         val topSite =
-            TopSite.Default(
+            TopSite.DefaultPinned(
                 id = 1L,
                 title = "Google",
                 url = SupportUtils.GOOGLE_URL,
@@ -1054,7 +1065,7 @@ class DefaultTopSiteControllerTest {
 
     @Test
     fun `WHEN the default Google top site is removed THEN it is not dispatched to be blocked`() = runTest {
-        val topSite = TopSite.Default(id = 1L, title = "Google", url = SupportUtils.GOOGLE_URL, createdAt = 0)
+        val topSite = TopSite.DefaultPinned(id = 1L, title = "Google", url = SupportUtils.GOOGLE_URL, createdAt = 0)
         coEvery { defaultTopSitesProvider.getDefaultTopSites() } returns
             listOf(
                 TopSite.Default(id = null, title = "Wikipedia", url = "https://www.wikipedia.org/", createdAt = null)
@@ -1155,8 +1166,48 @@ class DefaultTopSiteControllerTest {
             topSitesUseCases.addPinnedSites(title = title, url = url)
         }
         verify {
-            appStore.dispatch(ShortcutAction.FrecencyTopSitePromoted)
+            appStore.dispatch(ShortcutAction.FrecencyTopSitePromoted(url = url))
         }
+    }
+
+    @Test
+    fun `WHEN the default top site is updated THEN add the default top site as a pinned top site`() = runTest {
+        val topSite =
+            TopSite.Default(
+                id = 1L,
+                title = "Mozilla",
+                url = "mozilla.org",
+                createdAt = null,
+            )
+
+        val controller = spyk(createController(this))
+        val title = "Firefox"
+        val url = "firefox.com"
+
+        controller.updateTopSite(topSite = topSite, title = title, url = url)
+
+        coVerify { topSitesUseCases.addPinnedSites(title = title, url = url) }
+        verify { appStore.dispatch(ShortcutAction.DefaultTopSitePromoted(url = url)) }
+    }
+
+    @Test
+    fun `WHEN the default pinned top site is updated THEN update the default pinned top site in storage`() = runTest {
+        val topSite =
+            TopSite.DefaultPinned(
+                id = 1L,
+                title = "Google",
+                url = SupportUtils.GOOGLE_URL,
+                createdAt = 0,
+            )
+
+        val controller = spyk(createController(this))
+        val title = "Search"
+        val url = "google.com"
+
+        controller.updateTopSite(topSite = topSite, title = title, url = url)
+
+        coVerify { topSitesUseCases.updateTopSites(topSite = topSite, title = title, url = url) }
+        coVerify(exactly = 0) { topSitesUseCases.addPinnedSites(any(), any(), any()) }
     }
 
     @Test
@@ -1181,6 +1232,26 @@ class DefaultTopSiteControllerTest {
     }
 
     @Test
+    fun `WHEN an existing shortcut is saved THEN update the top site in storage`() = runTest {
+        val topSite =
+            TopSite.Pinned(
+                id = 1L,
+                title = "Mozilla",
+                url = "mozilla.org",
+                createdAt = 0,
+            )
+
+        val controller = createController(this)
+        val title = "Firefox"
+        val url = "firefox.com"
+
+        controller.handleSaveTopSite(topSite = topSite, title = title, url = url)
+        testScheduler.advanceUntilIdle()
+
+        coVerify { topSitesUseCases.updateTopSites(topSite = topSite, title = title, url = url) }
+    }
+
+    @Test
     fun `WHEN a new shortcut is saved THEN add the shortcut as a pinned top site`() = runTest {
         val controller = createController(this)
         val title = "Firefox"
@@ -1200,6 +1271,7 @@ class DefaultTopSiteControllerTest {
         verify {
             appStore.dispatch(
                 ShortcutAction.ShortcutAdded(
+                    url = url,
                     source = AddShortcutSource.MANUAL,
                     entryPoint = AddShortcutEntryPoint.HOMEPAGE,
                 )
@@ -1233,33 +1305,6 @@ class DefaultTopSiteControllerTest {
 
             verify {
                 navController.navigate(R.id.browserFragment)
-                fenixBrowserUseCases.loadUrlOrSearch(
-                    searchTermOrURL = SupportUtils.getGenericSumoURLForTopic(SupportUtils.SumoTopic.SPONSOR_PRIVACY),
-                    newTab = true,
-                    private = false,
-                )
-            }
-        }
-
-    @Test
-    fun `GIVEN current destination is the shortcuts fragmentWHEN handleSponsorPrivacyClicked is called THEN navigate to the privacy webpage AND report the interaction`() =
-        runTest {
-            every { navController.currentDestination } returns
-                mockk {
-                    every { id } returns R.id.shortcutsFragment
-                }
-
-            createController(this, source = TopSitesSource.SHORTCUTS_LIBRARY).handleSponsorPrivacyClicked()
-
-            assertNotNull(TopSites.contileSponsorsAndPrivacy.testGetValue())
-            assertEquals(1, TopSites.contileSponsorsAndPrivacy.testGetValue()!!.size)
-            assertEquals(
-                "shortcuts_library",
-                TopSites.contileSponsorsAndPrivacy.testGetValue()!!.single().extra!!["source"],
-            )
-
-            verify {
-                navController.navigate(ShortcutsFragmentDirections.actionShortcutsFragmentToBrowserFragment())
                 fenixBrowserUseCases.loadUrlOrSearch(
                     searchTermOrURL = SupportUtils.getGenericSumoURLForTopic(SupportUtils.SumoTopic.SPONSOR_PRIVACY),
                     newTab = true,
@@ -1313,43 +1358,6 @@ class DefaultTopSiteControllerTest {
 
             verify {
                 navController.navigate(R.id.browserFragment)
-                fenixBrowserUseCases.loadUrlOrSearch(
-                    searchTermOrURL = topSite.url,
-                    newTab = true,
-                    private = true,
-                )
-            }
-        }
-
-    @Test
-    fun `GIVEN current destination is the shortcuts fragment WHEN handleOpenInPrivateTabClicked is called with a TopSite#Provided site THEN navigate to the top site and record telemetry`() =
-        runTest {
-            every { navController.currentDestination } returns
-                mockk {
-                    every { id } returns R.id.shortcutsFragment
-                }
-
-            val topSite =
-                TopSite.Provided(
-                    id = 1L,
-                    title = "Mozilla",
-                    url = "mozilla.org",
-                    clickUrl = "",
-                    imageUrl = "",
-                    impressionUrl = "",
-                    createdAt = 0,
-                )
-            createController(this, source = TopSitesSource.SHORTCUTS_LIBRARY).handleOpenInPrivateTabClicked(topSite)
-
-            assertNotNull(TopSites.openContileInPrivateTab.testGetValue())
-            assertEquals(1, TopSites.openContileInPrivateTab.testGetValue()!!.size)
-            assertEquals(
-                "shortcuts_library",
-                TopSites.openContileInPrivateTab.testGetValue()!!.single().extra!!["source"],
-            )
-
-            verify {
-                navController.navigate(ShortcutsFragmentDirections.actionShortcutsFragmentToBrowserFragment())
                 fenixBrowserUseCases.loadUrlOrSearch(
                     searchTermOrURL = topSite.url,
                     newTab = true,
@@ -1430,15 +1438,8 @@ class DefaultTopSiteControllerTest {
             }
         }
 
-    fun `WHEN screen is shown THEN impression is logged`() = runTest {
-        assertNull(ShortcutsLibrary.viewed.testGetValue())
-        val controller = createController(this)
-        controller.handleShortcutsLibraryViewed()
-        assertNotNull(ShortcutsLibrary.viewed.testGetValue())
-    }
-
     @Test
-    fun `WHEN the shortcuts section is expanded THEN show_more is recorded`() = runTest {
+    fun `WHEN the shortcuts section is expanded THEN show_more is recorded and the state is saved`() = runTest {
         assertNull(TopSites.showMore.testGetValue())
 
         val controller = createController(this)
@@ -1446,10 +1447,11 @@ class DefaultTopSiteControllerTest {
 
         assertNotNull(TopSites.showMore.testGetValue())
         assertNull(TopSites.showLess.testGetValue())
+        verify { settings.topSitesExpanded = true }
     }
 
     @Test
-    fun `WHEN the shortcuts section is collapsed THEN show_less is recorded`() = runTest {
+    fun `WHEN the shortcuts section is collapsed THEN show_less is recorded and the state is saved`() = runTest {
         assertNull(TopSites.showLess.testGetValue())
 
         val controller = createController(this)
@@ -1457,6 +1459,7 @@ class DefaultTopSiteControllerTest {
 
         assertNotNull(TopSites.showLess.testGetValue())
         assertNull(TopSites.showMore.testGetValue())
+        verify { settings.topSitesExpanded = false }
     }
 
     private fun createController(

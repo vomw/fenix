@@ -34,7 +34,6 @@ import androidx.compose.ui.tooling.preview.PreviewParameter
 import androidx.compose.ui.tooling.preview.PreviewParameterProvider
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import mozilla.components.browser.tabstray.R as tabstrayR
 import mozilla.components.compose.base.RadioCheckmark
 import mozilla.components.compose.draggable.ItemInteractionState
 import mozilla.components.support.base.utils.MAX_URI_LENGTH
@@ -47,6 +46,8 @@ import org.mozilla.fenix.ext.toShortUrl
 import org.mozilla.fenix.tabstray.TabsTrayTestTag
 import org.mozilla.fenix.tabstray.data.TabsTrayItem
 import org.mozilla.fenix.tabstray.data.createTab
+import org.mozilla.fenix.tabstray.telemetry.OnTabClose
+import org.mozilla.fenix.tabstray.telemetry.TabCloseType
 import org.mozilla.fenix.theme.FirefoxTheme
 
 private val ThumbnailWidth = 78.dp
@@ -63,7 +64,8 @@ internal val TabListItemHeight: Dp
  * @param selectionState: The tab item's [TabsTrayItemSelectionState]
  * @param shouldClickListen Whether the item should stop listening to click events.
  * @param swipingEnabled Whether the item is swipeable.
- * @param onCloseClick Invoked when the close button is clicked.
+ * @param onTabClose Invoked when a gesture is performed to close a tab. The [TabsTrayItem.Tab] and [TabCloseType] are
+ *   returned with the callback.
  * @param onClick Invoked when the item is clicked.
  * @param onLongClick Invoked when the item is long clicked.
  */
@@ -75,7 +77,7 @@ fun TabListTabItem(
     selectionState: TabsTrayItemSelectionState = TabsTrayItemSelectionState(),
     shouldClickListen: Boolean = true,
     swipingEnabled: Boolean = true,
-    onCloseClick: (TabsTrayItem.Tab) -> Unit,
+    onTabClose: OnTabClose,
     onClick: (TabsTrayItem) -> Unit,
     onLongClick: ((TabsTrayItem) -> Unit)? = null,
 ) {
@@ -84,8 +86,8 @@ fun TabListTabItem(
     // SwipeToDismissBox invokes onDismiss from a LaunchedEffect keyed on the callback, so an
     // unstable lambda would re-close the tab on every recomposition that follows the dismissal.
     val currentTab by rememberUpdatedState(tab)
-    val currentOnCloseClick by rememberUpdatedState(onCloseClick)
-    val onDismiss = remember { { _: SwipeToDismissBoxValue -> currentOnCloseClick(currentTab) } }
+    val currentOnTabClose by rememberUpdatedState(onTabClose)
+    val onDismiss = remember { { _: SwipeToDismissBoxValue -> currentOnTabClose(currentTab, TabCloseType.SWIPE) } }
 
     SwipeToDismissBox(
         state = swipeToDismissBoxState,
@@ -104,7 +106,7 @@ fun TabListTabItem(
             // there by tabListItemShapeStyling, and it only picks up the alpha if it is drawn
             // inside the layer.
             modifier = Modifier.swipeToDismissFade(swipeToDismissBoxState).then(modifier),
-            onCloseClick = onCloseClick,
+            onTabClose = onTabClose,
             onClick = onClick,
             onLongClick = onLongClick,
         )
@@ -119,7 +121,7 @@ private fun TabContent(
     selectionState: TabsTrayItemSelectionState,
     shouldClickListen: Boolean,
     modifier: Modifier = Modifier,
-    onCloseClick: (TabsTrayItem.Tab) -> Unit,
+    onTabClose: OnTabClose,
     onClick: (TabsTrayItem) -> Unit,
     onLongClick: ((TabsTrayItem) -> Unit)? = null,
 ) {
@@ -144,7 +146,11 @@ private fun TabContent(
                         ),
                     clickedItem = tab,
                 )
-                .padding(start = 16.dp, top = 8.dp, bottom = 8.dp)
+                .padding(
+                    start = FirefoxTheme.layout.space.static200,
+                    top = FirefoxTheme.layout.space.static100,
+                    bottom = FirefoxTheme.layout.space.static100,
+                )
                 .testTag(TabsTrayTestTag.TAB_ITEM_ROOT)
                 .semantics {
                     selected = selectionState.isFocused
@@ -153,7 +159,7 @@ private fun TabContent(
     ) {
         Thumbnail(tab = tab)
 
-        Column(modifier = Modifier.padding(start = 16.dp).weight(weight = 1f)) {
+        Column(modifier = Modifier.padding(start = FirefoxTheme.layout.space.static200).weight(weight = 1f)) {
             Text(
                 text = tab.title.take(MAX_URI_LENGTH),
                 color = MaterialTheme.colorScheme.onSurface,
@@ -173,7 +179,7 @@ private fun TabContent(
 
         TabListIcon(
             selectionState = selectionState,
-            onCloseClick = onCloseClick,
+            onTabClose = onTabClose,
             tab = tab,
         )
     }
@@ -182,7 +188,7 @@ private fun TabContent(
 @Composable
 private fun TabListIcon(
     selectionState: TabsTrayItemSelectionState,
-    onCloseClick: (TabsTrayItem.Tab) -> Unit,
+    onTabClose: OnTabClose,
     tab: TabsTrayItem.Tab,
 ) {
     if (!selectionState.multiSelectEnabled) {
@@ -193,7 +199,7 @@ private fun TabListIcon(
                     tab.title,
                 ),
             modifier = Modifier.testTag(TabsTrayTestTag.TAB_ITEM_CLOSE),
-            onClick = { onCloseClick(tab) },
+            onClick = { onTabClose(tab, TabCloseType.TAP) },
         )
     } else {
         RadioCheckmark(
@@ -220,7 +226,6 @@ private fun Thumbnail(tab: TabsTrayItem.Tab) {
             modifier = Modifier.fillMaxSize().testTag(TabsTrayTestTag.TAB_ITEM_THUMBNAIL),
             shape = MaterialTheme.shapes.extraSmall,
             border = tablistItemThumbnailBorder,
-            contentDescription = stringResource(id = tabstrayR.string.mozac_browser_tabstray_open_tab),
         )
 
         MediaPlaybackIndicator(isMediaActive = tab.isMediaActive)
@@ -370,7 +375,7 @@ private fun TabListTabItemPreview(
                     url = tabListItemState.url,
                     title = tabListItemState.title,
                 ),
-            onCloseClick = {},
+            onTabClose = { _, _ -> },
             onClick = {},
             selectionState = tabListItemState.tabItemSelectionState,
             interactionState = tabListItemState.itemInteractionState,
@@ -389,7 +394,7 @@ private fun TabListTabItemMediaPreview() {
                     title = "Mozilla Domain",
                     isMediaActive = true,
                 ),
-            onCloseClick = {},
+            onTabClose = { _, _ -> },
             onClick = {},
         )
     }

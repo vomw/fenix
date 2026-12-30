@@ -56,7 +56,7 @@ import mozilla.components.compose.base.LinkText
 import mozilla.components.compose.base.LinkTextState
 import mozilla.components.compose.base.button.FilledButton
 import mozilla.components.compose.base.button.OutlinedButton
-import mozilla.components.ui.colors.PhotonColors
+import mozilla.components.ui.colors.NovaColors
 import org.mozilla.fenix.R
 import org.mozilla.fenix.compose.ScrollIndicator
 import org.mozilla.fenix.nimbus.MarketingCardVariant
@@ -69,19 +69,13 @@ private val MARKETING_CONTENT_IMAGE_HEIGHT_TREATMENT_C = 130.dp
  * UI for an onboarding page that allows the user to opt out of marketing data analytics.
  *
  * @param state the UI state containing strings etc.
- * @param onMarketingDataLearnMoreClick callback for when the user clicks the learn more text link.
- * @param onMarketingOptInToggle callback for when the user toggles the opt-in checkbox.
- * @param onMarketingDataContinueClick callback for when the user clicks the continue button.
- * @param onMarketingDataSkipClick callback for when the user clicks the skip button.
+ * @param onAction Invoked when the user interacts with this page.
  */
 @Suppress("LongMethod")
 @Composable
-fun MarketingDataOnboardingPage(
+internal fun MarketingDataOnboardingPage(
     state: OnboardingPageState,
-    onMarketingDataLearnMoreClick: () -> Unit,
-    onMarketingOptInToggle: (optIn: Boolean) -> Unit,
-    onMarketingDataContinueClick: (allowMarketingDataCollection: Boolean) -> Unit,
-    onMarketingDataSkipClick: () -> Unit,
+    onAction: (OnboardingAction.MarketingData) -> Unit,
 ) {
     Card(
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceBright),
@@ -97,7 +91,7 @@ fun MarketingDataOnboardingPage(
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             if (state.isSmallDevice) {
-                Spacer(modifier = Modifier.height(16.dp))
+                Spacer(modifier = Modifier.height(FirefoxTheme.layout.space.static200))
             } else {
                 Spacer(modifier = Modifier.weight(TITLE_TOP_SPACER_WEIGHT))
             }
@@ -142,10 +136,12 @@ fun MarketingDataOnboardingPage(
                             MarketingDataView(
                                 marketingData = it,
                                 checkboxChecked = checkboxChecked,
-                                onMarketingDataLearnMoreClick = onMarketingDataLearnMoreClick,
+                                onMarketingDataLearnMoreClick = {
+                                    onAction(OnboardingAction.MarketingData.LearnMoreClicked)
+                                },
                                 onMarketingOptInToggle = { isChecked ->
                                     checkboxChecked = isChecked
-                                    onMarketingOptInToggle(isChecked)
+                                    onAction(OnboardingAction.MarketingData.OptInToggled(isChecked))
                                 },
                             )
                         }
@@ -159,7 +155,7 @@ fun MarketingDataOnboardingPage(
                 )
             }
 
-            Spacer(Modifier.height(32.dp))
+            Spacer(Modifier.height(FirefoxTheme.layout.space.static400))
 
             if (state.secondaryButton != null) {
                 Row(
@@ -169,12 +165,14 @@ fun MarketingDataOnboardingPage(
                     SecondaryButton(
                         state = state,
                         action = state.secondaryButton,
-                        onMarketingDataSkipClick = onMarketingDataSkipClick,
+                        onMarketingDataSkipClick = { onAction(OnboardingAction.MarketingData.SkipClicked) },
                         modifier = Modifier.weight(1f),
                     )
                     PrimaryButton(
                         state = state,
-                        onMarketingDataContinueClick = onMarketingDataContinueClick,
+                        onMarketingDataContinueClick = { allowMarketingDataCollection ->
+                            onAction(OnboardingAction.MarketingData.ContinueClicked(allowMarketingDataCollection))
+                        },
                         checkboxChecked = checkboxChecked,
                         modifier = Modifier.weight(1f),
                     )
@@ -182,7 +180,9 @@ fun MarketingDataOnboardingPage(
             } else {
                 PrimaryButton(
                     state = state,
-                    onMarketingDataContinueClick = onMarketingDataContinueClick,
+                    onMarketingDataContinueClick = { allowMarketingDataCollection ->
+                        onAction(OnboardingAction.MarketingData.ContinueClicked(allowMarketingDataCollection))
+                    },
                     checkboxChecked = checkboxChecked,
                     modifier = Modifier.width(width = FirefoxTheme.layout.size.maxWidth.small),
                 )
@@ -256,7 +256,7 @@ private fun PrimaryButton(
                 modifier.semantics {
                     testTag = state.title + "onboarding_card.positive_button"
                 },
-            onClick = { onMarketingDataContinueClick(checkboxChecked) },
+            onClick = hapticOnClick { onMarketingDataContinueClick(checkboxChecked) },
         )
     } else {
         FilledButton(
@@ -266,9 +266,9 @@ private fun PrimaryButton(
                     testTag = state.title + "onboarding_card.positive_button"
                 },
             icon = painterResource(id = R.drawable.ic_favourite_filled),
-            iconModifier = Modifier.size(16.dp),
-            iconTint = PhotonColors.Red50,
-            onClick = { onMarketingDataContinueClick(true) },
+            iconModifier = Modifier.size(FirefoxTheme.layout.size.static200),
+            iconTint = NovaColors.Red40,
+            onClick = hapticOnClick { onMarketingDataContinueClick(true) },
         )
     }
 }
@@ -294,7 +294,7 @@ private fun SecondaryButtonOutline(
             modifier.semantics {
                 testTag = state.title + "onboarding_card.negative_button"
             },
-        onClick = { onMarketingDataSkipClick() },
+        onClick = hapticOnClick { onMarketingDataSkipClick() },
     )
 }
 
@@ -333,21 +333,19 @@ private fun DefaultContent(
     marketingData: OnboardingMarketingData,
     onMarketingDataLearnMoreClick: () -> Unit,
 ) {
+    val onToggle = hapticOnCheckedChange { onMarketingOptInToggle(!checkboxChecked) }
+
     Row(
         Modifier.toggleable(
             value = checkboxChecked,
             role = Role.Checkbox,
-            onValueChange = {
-                onMarketingOptInToggle.invoke(!checkboxChecked)
-            },
+            onValueChange = onToggle,
         )
     ) {
         Checkbox(
             modifier = Modifier.align(Alignment.Top).offset(y = (-12).dp, x = (-12).dp).clearAndSetSemantics {},
             checked = checkboxChecked,
-            onCheckedChange = {
-                onMarketingOptInToggle.invoke(!checkboxChecked)
-            },
+            onCheckedChange = onToggle,
         )
 
         LinkText(
@@ -357,7 +355,7 @@ private fun DefaultContent(
                     LinkTextState(
                         text = marketingData.bodyOneLinkText,
                         url = "",
-                        onClick = { onMarketingDataLearnMoreClick() },
+                        onClick = hapticOnLinkClick { onMarketingDataLearnMoreClick() },
                     )
                 ),
             linkTextDecoration = TextDecoration.Underline,
@@ -382,7 +380,7 @@ private fun TreatmentCContent(
                 LinkTextState(
                     text = lineOneLink,
                     url = "",
-                    onClick = { onMarketingDataLearnMoreClick() },
+                    onClick = hapticOnLinkClick { onMarketingDataLearnMoreClick() },
                 )
             ),
         linkTextDecoration = TextDecoration.Underline,
@@ -390,7 +388,7 @@ private fun TreatmentCContent(
         textAlign = TextAlign.Start,
     )
 
-    Spacer(Modifier.height(16.dp))
+    Spacer(Modifier.height(FirefoxTheme.layout.space.static200))
 
     val lineTwo = marketingData.bodyTwoText
     val lineThree = marketingData.bodyThreeText
@@ -476,10 +474,7 @@ private fun MarketingDataOnboardingPagePreviewDefault() {
                             bodyOneLinkText = stringResource(id = R.string.nova_onboarding_marketing_body_link_text),
                         ),
                 ),
-            onMarketingDataLearnMoreClick = {},
-            onMarketingOptInToggle = {},
-            onMarketingDataContinueClick = {},
-            onMarketingDataSkipClick = {},
+            onAction = {},
         )
     }
 }
@@ -520,10 +515,7 @@ private fun MarketingDataOnboardingPageTreatmentCPreview(
                             bodyThreeText = bodyThreeText,
                         ),
                 ),
-            onMarketingDataLearnMoreClick = {},
-            onMarketingOptInToggle = {},
-            onMarketingDataContinueClick = {},
-            onMarketingDataSkipClick = {},
+            onAction = {},
         )
     }
 }

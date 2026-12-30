@@ -12,6 +12,7 @@ import org.mozilla.fenix.helpers.DataGenerationHelper.getStringResource
 import org.mozilla.fenix.helpers.TestAssetHelper
 import org.mozilla.fenix.helpers.TestAssetHelper.firstForeignWebPageAsset
 import org.mozilla.fenix.helpers.TestAssetHelper.secondForeignWebPageAsset
+import org.mozilla.fenix.ui.efficiency.core.WaitPolicy
 import org.mozilla.fenix.ui.efficiency.helpers.BaseTest
 import org.mozilla.fenix.ui.efficiency.helpers.SwipeDirection
 import org.mozilla.fenix.ui.efficiency.navigation.LaunchConfig
@@ -160,14 +161,15 @@ class TranslationsTest : BaseTest(LaunchConfig(isPageLoadTranslationsPromptEnabl
     fun verifyATranslatableCustomTabTest() {
         val customTabPage = mockWebServer.firstForeignWebPageAsset
 
-        on.customTabs.launchCustomTab(customTabPage.url.toString(), "TestMenuItem")
-        on.customTabs.openMainMenu().mozClick(CustomTabsSelectors.MENU_OPEN_IN_APP)
-        on.browserPage
-            .navigateToPage()
+        on.customTabs
+            .launchCustomTab(customTabPage.url.toString(), "TestMenuItem")
+            // launchCustomTab only waits for the toolbar, so assert the page rendered before opening the sheet.
+            .verifyWebContent(customTabPage.content)
             .openMainMenu()
-            .mozClick(MainMenuSelectors.MORE_BUTTON)
-            .mozClick(MainMenuSelectors.TRANSLATE_BUTTON)
-        on.browserPage.verifyTranslationSheetWithReload(customTabPage.url.toString())
+            // The menu item can appear a little later while the engine reports translation support.
+            .mozClick(CustomTabsSelectors.MENU_TRANSLATE, WaitPolicy.Poll())
+
+        on.browserPage.verifyTranslationSheetIsDisplayed()
     }
 
     private companion object {
@@ -348,5 +350,23 @@ class TranslationsTest : BaseTest(LaunchConfig(isPageLoadTranslationsPromptEnabl
         on.browserPage
             .navigateToPage(secondPage.url.toString(), forceNavigation = true)
             .verifyTranslationSheetIsDisplayed(isDisplayed = false)
+    }
+
+    // TestRail link: https://mozilla.testrail.io/index.php?/cases/view/3105335
+    @SmokeTest
+    @Test
+    fun verifyTheTranslationIsDisplayedAutomaticallyTest() {
+        val firstTestPage = mockWebServer.firstForeignWebPageAsset
+        val secondTestPage = "https://mozilla-mobile.github.io/testapp/v2.0/germanForeignWebPage.html"
+
+        on.browserPage
+            .navigateToPage(firstTestPage.url.toString())
+            .verifyTranslationSheetWithReload(firstTestPage.url.toString())
+            .mozClick(BrowserPageSelectors.TOUCH_OUTSIDE_AREA)
+        on.tabDrawer.navigateToPage().mozClick(TabDrawerSelectors.FAB)
+        on.searchBar
+            .mozEnterText(secondTestPage, SearchBarSelectors.TOOLBAR_IN_EDIT_MODE)
+            .mozPressEnter(SearchBarSelectors.TOOLBAR_IN_EDIT_MODE)
+        on.browserPage.navigateToPage().verifyTranslationSheetWithReload(secondTestPage)
     }
 }

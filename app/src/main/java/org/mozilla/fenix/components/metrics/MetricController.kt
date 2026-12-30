@@ -6,8 +6,9 @@ package org.mozilla.fenix.components.metrics
 
 import androidx.annotation.VisibleForTesting
 import java.util.UUID
+import mozilla.components.browser.engine.gecko.facts.GeckoEngineSessionStateFacts
 import mozilla.components.browser.engine.gecko.facts.GeckoEngineViewFacts
-import mozilla.components.browser.menu.facts.BrowserMenuFacts
+import mozilla.components.browser.session.storage.facts.SessionStorageFacts
 import mozilla.components.browser.thumbnails.facts.BrowserThumbnailsFacts
 import mozilla.components.browser.toolbar.facts.ToolbarFacts
 import mozilla.components.compose.browser.awesomebar.AwesomeBarFacts as ComposeAwesomeBarFacts
@@ -24,6 +25,7 @@ import mozilla.components.feature.downloads.facts.ShareResourceFacts
 import mozilla.components.feature.fxsuggest.FxSuggestInteractionInfo
 import mozilla.components.feature.fxsuggest.facts.FxSuggestFacts
 import mozilla.components.feature.media.facts.MediaFacts
+import mozilla.components.feature.pictureinpicture.PictureInPictureFacts
 import mozilla.components.feature.prompts.dialog.GeneratedPasswordFacts
 import mozilla.components.feature.prompts.dialog.LoginDialogFacts
 import mozilla.components.feature.prompts.facts.AddressAutofillDialogFacts
@@ -47,7 +49,6 @@ import mozilla.components.support.base.log.logger.Logger
 import mozilla.components.support.webextensions.facts.WebExtensionFacts
 import mozilla.telemetry.glean.private.NoExtras
 import org.mozilla.fenix.BuildConfig
-import org.mozilla.fenix.GleanMetrics.Addons
 import org.mozilla.fenix.GleanMetrics.Addresses
 import org.mozilla.fenix.GleanMetrics.AndroidAutofill
 import org.mozilla.fenix.GleanMetrics.Awesomebar
@@ -67,12 +68,15 @@ import org.mozilla.fenix.GleanMetrics.MediaState
 import org.mozilla.fenix.GleanMetrics.NativeShareSheet
 import org.mozilla.fenix.GleanMetrics.PerfAwesomebar
 import org.mozilla.fenix.GleanMetrics.Pings
+import org.mozilla.fenix.GleanMetrics.Pip
 import org.mozilla.fenix.GleanMetrics.ProgressiveWebApp
+import org.mozilla.fenix.GleanMetrics.SessionStorage
 import org.mozilla.fenix.GleanMetrics.ShareSheet
 import org.mozilla.fenix.GleanMetrics.SitePermissions
 import org.mozilla.fenix.GleanMetrics.Sync
 import org.mozilla.fenix.GleanMetrics.SyncedTabs
 import org.mozilla.fenix.GleanMetrics.TrackingProtection
+import org.mozilla.fenix.browser.TabGroupContextMenuCandidate
 import org.mozilla.fenix.components.share.ShareSource
 import org.mozilla.fenix.utils.Settings
 
@@ -192,6 +196,16 @@ internal class ReleaseMetricController(
                     else -> Unit
                 }
             }
+            Component.FEATURE_PICTUREINPICTURE to PictureInPictureFacts.Items.WINDOW -> {
+                val appForeground = metadata?.get(PictureInPictureFacts.MetadataKeys.APP_FOREGROUND) as? Boolean
+                when (action) {
+                    Action.DISPLAY ->
+                        MediaState.pictureInPicture.record(MediaState.PictureInPictureExtra(source = "address_bar"))
+                    Action.CLICK -> Pip.windowExpanded.record(Pip.WindowExpandedExtra(appForeground = appForeground))
+                    Action.CANCEL -> Pip.windowDismissed.record(Pip.WindowDismissedExtra(appForeground = appForeground))
+                    else -> Unit
+                }
+            }
             Component.FEATURE_PROTECTION_DASHBOARD to ProtectionDashboardFacts.Items.TRACKER_CATEGORY -> {
                 when (value) {
                     TrackerCategory.CROSS_SITE_COOKIES.name ->
@@ -202,6 +216,8 @@ internal class ReleaseMetricController(
                         TrackingProtection.privacyReportFingerprintsTapped.record(NoExtras())
                     TrackerCategory.TRACKING_CONTENT.name ->
                         TrackingProtection.privacyReportTrackingContentTapped.record(NoExtras())
+                    TrackerCategory.CRYPTOMINERS.name ->
+                        TrackingProtection.privacyReportCryptominersTapped.record(NoExtras())
                     else -> Unit
                 }
             }
@@ -221,15 +237,14 @@ internal class ReleaseMetricController(
                 } ?: Unit
             }
 
-            Component.BROWSER_MENU to BrowserMenuFacts.Items.WEB_EXTENSION_MENU_ITEM -> {
-                metadata?.get("id")?.let {
-                    Addons.openAddonInToolbarMenu.record(Addons.OpenAddonInToolbarMenuExtra(it.toString()))
-                } ?: Unit
-            }
             Component.FEATURE_PROMPTS to CreditCardAutofillDialogFacts.Items.AUTOFILL_CREDIT_CARD_FORM_DETECTED ->
                 CreditCards.formDetected.record(NoExtras())
             Component.FEATURE_PROMPTS to CreditCardAutofillDialogFacts.Items.AUTOFILL_CREDIT_CARD_SUCCESS ->
-                CreditCards.autofilled.record(NoExtras())
+                CreditCards.autofilled.record(
+                    CreditCards.AutofilledExtra(
+                        cardHasCvv = metadata?.get(CreditCardAutofillDialogFacts.MetadataKeys.CARD_HAS_CVV) as? Boolean
+                    )
+                )
             Component.FEATURE_PROMPTS to CreditCardAutofillDialogFacts.Items.AUTOFILL_CREDIT_CARD_PROMPT_SHOWN ->
                 CreditCards.autofillPromptShown.record(NoExtras())
             Component.FEATURE_PROMPTS to CreditCardAutofillDialogFacts.Items.AUTOFILL_CREDIT_CARD_PROMPT_EXPANDED ->
@@ -237,11 +252,49 @@ internal class ReleaseMetricController(
             Component.FEATURE_PROMPTS to CreditCardAutofillDialogFacts.Items.AUTOFILL_CREDIT_CARD_PROMPT_DISMISSED ->
                 CreditCards.autofillPromptDismissed.record(NoExtras())
             Component.FEATURE_PROMPTS to CreditCardAutofillDialogFacts.Items.AUTOFILL_CREDIT_CARD_CREATED ->
-                CreditCards.savePromptCreate.record(NoExtras())
+                CreditCards.savePromptCreate.record(
+                    CreditCards.SavePromptCreateExtra(
+                        saveSecurityCode =
+                            metadata?.get(CreditCardAutofillDialogFacts.MetadataKeys.SAVE_SECURITY_CODE) as? Boolean
+                    )
+                )
             Component.FEATURE_PROMPTS to CreditCardAutofillDialogFacts.Items.AUTOFILL_CREDIT_CARD_UPDATED ->
-                CreditCards.savePromptUpdate.record(NoExtras())
+                CreditCards.savePromptUpdate.record(
+                    CreditCards.SavePromptUpdateExtra(
+                        saveSecurityCode =
+                            metadata?.get(CreditCardAutofillDialogFacts.MetadataKeys.SAVE_SECURITY_CODE) as? Boolean
+                    )
+                )
             Component.FEATURE_PROMPTS to CreditCardAutofillDialogFacts.Items.AUTOFILL_CREDIT_CARD_SAVE_PROMPT_SHOWN ->
-                CreditCards.savePromptShown.record(NoExtras())
+                CreditCards.savePromptShown.record(
+                    CreditCards.SavePromptShownExtra(
+                        cardStatus = metadata?.get(CreditCardAutofillDialogFacts.MetadataKeys.CARD_STATUS) as? String
+                    )
+                )
+            Component.FEATURE_PROMPTS to
+                CreditCardAutofillDialogFacts.Items.AUTOFILL_CREDIT_CARD_SAVE_PROMPT_DISMISSED ->
+                CreditCards.savePromptDismissed.record(
+                    CreditCards.SavePromptDismissedExtra(
+                        method = metadata?.get(CreditCardAutofillDialogFacts.MetadataKeys.DISMISS_METHOD) as? String,
+                        cardStatus = metadata?.get(CreditCardAutofillDialogFacts.MetadataKeys.CARD_STATUS) as? String,
+                    )
+                )
+            Component.FEATURE_PROMPTS to CreditCardAutofillDialogFacts.Items.AUTOFILL_CREDIT_CARD_SAVE_PROMPT_EDITED ->
+                CreditCards.savePromptEdited.record(
+                    CreditCards.SavePromptEditedExtra(
+                        cardNumber =
+                            metadata?.get(CreditCardAutofillDialogFacts.EditedField.CARD_NUMBER.value) as? Boolean,
+                        nameOnCard =
+                            metadata?.get(CreditCardAutofillDialogFacts.EditedField.NAME_ON_CARD.value) as? Boolean,
+                        expiryMonth =
+                            metadata?.get(CreditCardAutofillDialogFacts.EditedField.EXPIRY_MONTH.value) as? Boolean,
+                        expiryYear =
+                            metadata?.get(CreditCardAutofillDialogFacts.EditedField.EXPIRY_YEAR.value) as? Boolean,
+                        securityCode =
+                            metadata?.get(CreditCardAutofillDialogFacts.EditedField.SECURITY_CODE.value) as? Boolean,
+                        cardStatus = metadata?.get(CreditCardAutofillDialogFacts.MetadataKeys.CARD_STATUS) as? String,
+                    )
+                )
 
             Component.FEATURE_PROMPTS to AddressAutofillDialogFacts.Items.AUTOFILL_ADDRESS_FORM_DETECTED ->
                 Addresses.formDetected.record(NoExtras())
@@ -407,11 +460,11 @@ internal class ReleaseMetricController(
                 }
                 FxSuggest.isClicked.set(true)
                 (metadata?.get(FxSuggestFacts.MetadataKeys.POSITION) as? Long)?.let {
-                    FxSuggest.position.set(it)
+                    FxSuggest.position.set(it.toULong())
                 }
                 when (clickInfo) {
                     is FxSuggestInteractionInfo.Amp -> {
-                        FxSuggest.blockId.set(clickInfo.blockId)
+                        FxSuggest.blockId.set(clickInfo.blockId.toULong())
                         FxSuggest.advertiser.set(clickInfo.advertiser)
                         FxSuggest.reportingUrl.set(clickInfo.reportingUrl)
                         FxSuggest.iabCategory.set(clickInfo.iabCategory)
@@ -433,7 +486,7 @@ internal class ReleaseMetricController(
             Component.FEATURE_FXSUGGEST to FxSuggestFacts.Items.SUGGESTION_QUERY_COUNT -> {
                 FxSuggest.pingType.set("fxsuggest-query")
                 (metadata?.get("query_count") as? Long)?.let {
-                    FxSuggest.queryCount.set(it)
+                    FxSuggest.queryCount.set(it.toULong())
                 }
                 Pings.fxSuggestApi.submit()
             }
@@ -485,7 +538,7 @@ internal class ReleaseMetricController(
                             Logger("Metrics").error("Unknown suggestion provider: $provider")
                             null
                         }
-                    }?.accumulateSamples(listOf(providerTiming.second as Long))
+                    }?.accumulateSamples(listOf((providerTiming.second as Long).toULong()))
                 } ?: Unit
             }
             Component.FEATURE_TOP_SITES to TopSitesFacts.Items.COUNT -> {
@@ -524,6 +577,23 @@ internal class ReleaseMetricController(
                 value?.let { BrowserEngine.fullPageCaptureResult[it].add() } ?: Unit
             }
 
+            Component.BROWSER_SESSION_STORAGE to SessionStorageFacts.Items.RESTORE -> {
+                recordSessionRestore(metadata)
+            }
+
+            Component.BROWSER_SESSION_STORAGE to SessionStorageFacts.Items.SAVE -> {
+                recordSessionSave(metadata)
+            }
+
+            Component.BROWSER_ENGINE_GECKO to GeckoEngineSessionStateFacts.Items.STATE_RESTORED -> {
+                (metadata?.get(GeckoEngineSessionStateFacts.Metadata.ENGINE_STATE_LENGTH) as? Number)?.let {
+                    SessionStorage.engineStateLength.accumulateSingleSample(it.toLong().toULong())
+                }
+                (metadata?.get(GeckoEngineSessionStateFacts.Metadata.HISTORY_ENTRIES) as? Number)?.let {
+                    SessionStorage.historyEntries.accumulateSingleSample(it.toLong().toULong())
+                } ?: Unit
+            }
+
             Component.BROWSER_THUMBNAILS to BrowserThumbnailsFacts.Items.CAPTURE_ATTEMPTED -> {
                 value?.let { BrowserThumbnails.captureAttempted[it].add() } ?: Unit
             }
@@ -534,13 +604,13 @@ internal class ReleaseMetricController(
 
             Component.BROWSER_THUMBNAILS to BrowserThumbnailsFacts.Items.CAPTURE_DURATION -> {
                 (metadata?.get(BrowserThumbnailsFacts.MetadataKeys.DURATION_MS) as? Long)?.let {
-                    BrowserThumbnails.captureDuration.accumulateSamples(listOf(it))
+                    BrowserThumbnails.captureDuration.accumulateSamples(listOf(it.toULong()))
                 } ?: Unit
             }
 
             Component.BROWSER_THUMBNAILS to BrowserThumbnailsFacts.Items.DISK_WRITE_DURATION -> {
                 (metadata?.get(BrowserThumbnailsFacts.MetadataKeys.DURATION_MS) as? Long)?.let {
-                    BrowserThumbnails.diskWriteDuration.accumulateSamples(listOf(it))
+                    BrowserThumbnails.diskWriteDuration.accumulateSamples(listOf(it.toULong()))
                 } ?: Unit
             }
 
@@ -609,6 +679,37 @@ internal class ReleaseMetricController(
             }
     }
 
+    private fun recordSessionRestore(metadata: Map<String, Any>?) {
+        val durationMs = metadata?.get(SessionStorageFacts.Metadata.DURATION_MS) as? Long
+        val bytes = metadata?.get(SessionStorageFacts.Metadata.FILE_BYTES) as? Long
+        val tabsInFile = (metadata?.get(SessionStorageFacts.Metadata.TABS_IN_FILE) as? Number)?.toInt()
+        val tabsRestored = (metadata?.get(SessionStorageFacts.Metadata.TABS_RESTORED) as? Number)?.toInt()
+        if (durationMs == null || bytes == null) return
+        if (tabsInFile == null || tabsRestored == null) return
+
+        SessionStorage.restoreCompleted.record(
+            SessionStorage.RestoreCompletedExtra(
+                durationMs = durationMs.toInt(),
+                fileBytes = bytes.toInt(),
+                tabsInFile = tabsInFile,
+                tabsRestored = tabsRestored,
+            )
+        )
+    }
+
+    private fun recordSessionSave(metadata: Map<String, Any>?) {
+        val durationMs = metadata?.get(SessionStorageFacts.Metadata.DURATION_MS) as? Long
+        val bytes = metadata?.get(SessionStorageFacts.Metadata.FILE_BYTES) as? Long
+        val tabsInFile = (metadata?.get(SessionStorageFacts.Metadata.TABS_IN_FILE) as? Number)?.toInt()
+        if (durationMs == null || bytes == null || tabsInFile == null) return
+
+        SessionStorage.saveDuration.accumulateSamples(listOf(durationMs.toULong()))
+        SessionStorage.saveFileSize.accumulate(bytes.toULong())
+        if (tabsInFile > 0) {
+            SessionStorage.saveBytesPerTab.accumulate((bytes / tabsInFile).toULong())
+        }
+    }
+
     private fun recordFxSuggestImpression(metadata: Map<String, Any>?) {
         val impressionInfo = metadata?.get(FxSuggestFacts.MetadataKeys.INTERACTION_INFO)
         val engagementAbandoned = metadata?.get(FxSuggestFacts.MetadataKeys.ENGAGEMENT_ABANDONED) as? Boolean ?: false
@@ -640,11 +741,11 @@ internal class ReleaseMetricController(
             FxSuggest.isClicked.set(it)
         }
         (metadata?.get(FxSuggestFacts.MetadataKeys.POSITION) as? Long)?.let {
-            FxSuggest.position.set(it)
+            FxSuggest.position.set(it.toULong())
         }
         when (impressionInfo) {
             is FxSuggestInteractionInfo.Amp -> {
-                FxSuggest.blockId.set(impressionInfo.blockId)
+                FxSuggest.blockId.set(impressionInfo.blockId.toULong())
                 FxSuggest.advertiser.set(impressionInfo.advertiser)
                 FxSuggest.reportingUrl.set(impressionInfo.reportingUrl)
                 FxSuggest.iabCategory.set(impressionInfo.iabCategory)
@@ -690,6 +791,7 @@ internal class ReleaseMetricController(
                 "mozac.feature.contextmenu.copy_image_location" to "copy_image_location",
                 "mozac.feature.contextmenu.share_image" to "share_image",
                 "fenix.contextmenu.open_with_google_lens" to "open_with_google_lens",
+                TabGroupContextMenuCandidate.OPEN_IN_TAB_GROUP_ID to "open_in_tab_group",
             )
     }
 }

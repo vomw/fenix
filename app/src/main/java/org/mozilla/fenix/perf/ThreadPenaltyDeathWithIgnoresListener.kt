@@ -13,11 +13,13 @@ import mozilla.components.support.utils.BuildManufacturerChecker
 import mozilla.components.support.utils.ManufacturerChecker
 
 private const val FCQN_EDM_STORAGE_PROVIDER_BASE = "com.android.server.enterprise.storage.EdmStorageProviderBase"
+private const val FREECESS_CONTROLLER_CLASS = "com.android.server.am.FreecessController"
 private const val IDS_CONTROLLER_CLASS = "android.app.IdsController"
 private const val INSTRUMENTED_HOOKS_CLASS = "com.android.tools.deploy.instrument.InstrumentationHooks"
 private const val ACTIVITY_MANAGER_SERVICE_CLASS = "com.android.server.am.ActivityManagerService"
 private const val IN_MEMORY_DEX_CLASS_LOADER_CLASS = "dalvik.system.InMemoryDexClassLoader"
 private const val MIUI_MULTI_LANG_HELPER_CLASS = "miui.util.font.MultiLangHelper"
+private const val MIUI_TURBOSCHED_MONITOR_CLASS = "miui.turbosched.TurboSchedMonitorImpl"
 private const val PLATFORM_PREFERENCE_CLASS = "androidx.preference.Preference"
 
 /**
@@ -55,7 +57,9 @@ class ThreadPenaltyDeathWithIgnoresListener(
         isSamsungLgEdmStorageProviderStartupViolation(violation) ||
             containsInstrumentedHooksClass(violation) ||
             isSamsungIdsController(violation) ||
+            isSamsungFreecessController(violation) ||
             isXiaomiMultiLangHelperViolation(violation) ||
+            isXiaomiTurboSchedMonitorViolation(violation) ||
             isFinishAttachApplication(violation) ||
             containsInMemoryDexClassLoader(violation) ||
             isInflatingPlatformPreference(violation)
@@ -66,6 +70,13 @@ class ThreadPenaltyDeathWithIgnoresListener(
         // IdsController doesn't appear in Android code search so we match against it.
         // https://cs.android.com/search?q=IdsController
         return manufacturerChecker.isSamsung() && violation.stackTrace.any { it.className == IDS_CONTROLLER_CLASS }
+    }
+
+    private fun isSamsungFreecessController(violation: Violation): Boolean {
+        // See https://bugzilla.mozilla.org/show_bug.cgi?id=2094273
+        // Samsung's app freezer reads /proc in system_server while handling startActivity, and the
+        // DiskReadViolation is propagated back over binder to the calling app thread.
+        return manufacturerChecker.isSamsung() && violation.stackTrace.any { it.className == FREECESS_CONTROLLER_CLASS }
     }
 
     private fun isSamsungLgEdmStorageProviderStartupViolation(violation: Violation): Boolean {
@@ -120,6 +131,11 @@ class ThreadPenaltyDeathWithIgnoresListener(
     private fun isXiaomiMultiLangHelperViolation(violation: Violation): Boolean {
         return manufacturerChecker.isXiaomi() &&
             violation.stackTrace.any { it.className == MIUI_MULTI_LANG_HELPER_CLASS }
+    }
+
+    private fun isXiaomiTurboSchedMonitorViolation(violation: Violation): Boolean {
+        return manufacturerChecker.isXiaomi() &&
+            violation.stackTrace.any { it.className == MIUI_TURBOSCHED_MONITOR_CLASS }
     }
 
     private fun isInflatingPlatformPreference(violation: Violation): Boolean {

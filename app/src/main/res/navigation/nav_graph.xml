@@ -34,6 +34,10 @@
         app:popUpToInclusive="false" />
 
     <action
+        android:id="@+id/action_global_tabGroupFlowFragment"
+        app:destination="@id/tabGroupFlowFragment" />
+
+    <action
         android:id="@+id/action_global_onboarding"
         app:destination="@id/onboardingFragment"
         app:popUpTo="@id/startupFragment"
@@ -136,9 +140,6 @@
         android:id="@+id/action_global_SitePermissionsManagePhoneFeature"
         app:destination="@id/SitePermissionsManagePhoneFeature" />
     <action
-        android:id="@+id/action_global_collectionCreationFragment"
-        app:destination="@id/collectionCreationFragment" />
-    <action
         android:id="@+id/action_global_bookmarkEditFragment"
         app:destination="@id/bookmarkEditFragment" />
     <action
@@ -159,9 +160,6 @@
     <action
         android:id="@+id/action_global_trackingProtectionFragment"
         app:destination="@id/trackingProtectionFragment" />
-    <action
-        android:id="@+id/action_global_trackingProtectionExceptionsFragment"
-        app:destination="@id/trackingProtectionExceptionsFragment" />
     <action
         android:id="@+id/action_global_accountSettingsFragment"
         app:destination="@id/accountSettingsFragment"
@@ -185,9 +183,6 @@
         android:id="@+id/action_global_tabSettingsFragment"
         app:destination="@id/tabsSettingsFragment" />
     <action
-        android:id="@+id/action_global_menuDialogFragment"
-        app:destination="@id/menu_dialog_graph" />
-    <action
         android:id="@+id/action_global_trustPanelFragment"
         app:destination="@id/trust_panel_graph" />
     <action
@@ -201,9 +196,6 @@
     <action
         android:id="@+id/action_global_addonDetailsFragment"
         app:destination="@id/addonDetailsFragment" />
-    <action
-        android:id="@+id/action_global_to_downloadAddonDialogFragment"
-        app:destination="@id/downloadAddonDialogFragment" />
 
     <action
         android:id="@+id/action_global_aiControlsFragment"
@@ -233,6 +225,11 @@
             android:name="accessPoint"
             android:defaultValue="None"
             app:argType="org.mozilla.fenix.tabstray.ui.AccessPoint" />
+        <argument
+            android:name="groupId"
+            android:defaultValue="@null"
+            app:argType="string"
+            app:nullable="true" />
         <action
             android:id="@+id/action_tabManagementFragment_to_global_protections_dashboard"
             app:destination="@id/global_protections_dashboard" />
@@ -293,16 +290,6 @@
             android:defaultValue="false"
             app:argType="boolean" />
         <action
-            android:id="@+id/action_homeFragment_to_loginsListFragment"
-            app:destination="@id/savedLogins"
-            app:enterAnim="@anim/slide_in_right"
-            app:exitAnim="@anim/slide_out_left"
-            app:popEnterAnim="@anim/slide_in_left"
-            app:popExitAnim="@anim/slide_out_right" />
-        <action
-            android:id="@+id/action_homeFragment_to_shortcutsFragment"
-            app:destination="@id/shortcutsFragment" />
-        <action
             android:id="@+id/action_homeFragment_to_storiesFragment"
             app:destination="@id/storiesFragment" />
         <action
@@ -311,16 +298,6 @@
         <action
           android:id="@+id/action_homeFragment_to_menuFragment"
           app:destination="@id/menu_graph" />
-    </fragment>
-
-    <fragment
-        android:id="@+id/shortcutsFragment"
-        android:name="org.mozilla.fenix.home.topsites.ShortcutsFragment">
-        <action
-            android:id="@+id/action_shortcutsFragment_to_browserFragment"
-            app:destination="@id/browserFragment"
-            app:popUpTo="@id/shortcutsFragment"
-            app:popUpToInclusive="true" />
     </fragment>
 
     <fragment
@@ -382,6 +359,10 @@
             android:name="surface"
             app:argType="org.mozilla.fenix.ipprotection.store.Surface"
             app:nullable="false" />
+        <argument
+            android:name="promptDetails"
+            app:argType="org.mozilla.fenix.ipprotection.store.IPProtectionPromptState$PromptDetails"
+            app:nullable="false" />
     </dialog>
 
     <dialog
@@ -415,12 +396,6 @@
             android:id="@+id/action_browserFragment_to_settingsFragment"
             app:destination="@id/settingsFragment" />
         <action
-            android:id="@+id/action_browserFragment_to_createShortcutFragment"
-            app:destination="@id/createShortcutFragment" />
-        <action
-            android:id="@+id/action_browserFragment_to_createXiaomiShortcutFragment"
-            app:destination="@id/createXiaomiShortcutFragment" />
-        <action
             android:id="@+id/action_browserFragment_to_trustPanelFragment"
             app:destination="@id/trust_panel_graph" />
         <action
@@ -433,9 +408,6 @@
             app:exitAnim="@anim/slide_out_left"
             app:popEnterAnim="@anim/slide_in_left"
             app:popExitAnim="@anim/slide_out_right" />
-        <action
-            android:id="@+id/action_browserFragment_to_webCompatReporterFragment"
-            app:destination="@id/webCompatReporterFragment" />
         <action
             android:id="@+id/action_browserFragment_to_summarizationFragment"
             app:destination="@id/summarizationFragment" />
@@ -518,12 +490,6 @@
         <argument
             android:name="currentRoot"
             app:argType="string" />
-        <action
-            android:id="@+id/action_bookmarkFragment_self"
-            app:destination="@id/bookmarkFragment" />
-        <action
-            android:id="@+id/action_bookmarkFragment_to_bookmarkEditFragment"
-            app:destination="@id/bookmarkEditFragment" />
     </fragment>
 
     <fragment
@@ -581,14 +547,7 @@
     <fragment
         android:id="@+id/loginExceptionsFragment"
         android:name="org.mozilla.fenix.exceptions.login.LoginExceptionsFragment"
-        android:label="@string/preferences_passwords_exceptions"
-        tools:layout="@layout/fragment_exceptions" />
-
-    <action
-            android:id="@+id/action_loginDetailFragment_to_savedLogins"
-            app:destination="@id/savedLogins"
-            app:popUpTo="@id/savedLoginsFragment"
-            app:popUpToInclusive="true"/>
+        android:label="@string/preferences_passwords_exceptions" />
 
     <fragment
         android:id="@+id/settingsFragment"
@@ -1121,8 +1080,7 @@
         android:label="@string/preferences_debug_settings_search_optimization" />
     <fragment
         android:id="@+id/aboutLibrariesFragment"
-        android:name="org.mozilla.fenix.settings.about.AboutLibrariesFragment"
-        tools:layout="@layout/fragment_about_libraries" />
+        android:name="org.mozilla.fenix.settings.about.AboutLibrariesFragment" />
     <fragment
         android:id="@+id/customizationFragment"
         android:name="org.mozilla.fenix.settings.CustomizationFragment"
@@ -1140,8 +1098,8 @@
             app:popEnterAnim="@anim/slide_in_left"
             app:popExitAnim="@anim/slide_out_right" />
         <action
-            android:id="@+id/action_customizationFragment_to_fenixCustomizeMenuFragment"
-            app:destination="@id/fenixCustomizeMenuFragment"
+            android:id="@+id/action_customizationFragment_to_customizeMenuFragment"
+            app:destination="@id/customize_menu_graph"
             app:enterAnim="@anim/slide_in_right"
             app:exitAnim="@anim/slide_out_left"
             app:popEnterAnim="@anim/slide_in_left"
@@ -1215,49 +1173,23 @@
         android:id="@+id/deleteBrowsingDataFragment"
         android:name="org.mozilla.fenix.settings.deletebrowsingdata.DeleteBrowsingDataFragment"
         android:label="@string/preferences_delete_browsing_data"
-        tools:layout="@layout/fragment_delete_browsing_data" />
+        tools:layout="@layout/fragment_delete_browsing_data">
+        <argument
+            android:name="cookiesAndSiteDataOnly"
+            android:defaultValue="false"
+            app:argType="boolean" />
+    </fragment>
     <fragment
         android:id="@+id/trackingProtectionExceptionsFragment"
         android:name="org.mozilla.fenix.exceptions.trackingprotection.TrackingProtectionExceptionsFragment"
-        android:label="@string/preference_exceptions"
-        tools:layout="@layout/fragment_exceptions" />
+        android:label="@string/preference_exceptions" />
     <fragment
         android:id="@+id/syncDebugFragment"
         android:name="org.mozilla.fenix.settings.SyncDebugFragment"
         android:label="@string/preferences_sync_debug" />
     <dialog
-        android:id="@+id/collectionCreationFragment"
-        android:name="org.mozilla.fenix.collections.CollectionCreationFragment"
-        tools:layout="@layout/fragment_create_collection">
-        <argument
-            android:name="tabIds"
-            android:defaultValue="@null"
-            app:argType="string[]"
-            app:nullable="true" />
-        <argument
-            android:name="selectedTabIds"
-            android:defaultValue="@null"
-            app:argType="string[]"
-            app:nullable="true" />
-        <!-- nav_graph does not allow nullable Longs, so this defaults to -1 -->
-        <argument
-            android:name="selectedTabCollectionId"
-            android:defaultValue="-1L"
-            app:argType="long" />
-        <argument
-            android:name="saveCollectionStep"
-            app:argType="org.mozilla.fenix.collections.SaveCollectionStep"
-            app:nullable="false" />
-    </dialog>
-
-    <dialog
         android:id="@+id/createShortcutFragment"
-        android:name="org.mozilla.fenix.shortcut.CreateShortcutFragment"
-        tools:layout="@layout/fragment_create_shortcut" />
-    <dialog
-        android:id="@+id/createXiaomiShortcutFragment"
-        android:name="org.mozilla.fenix.shortcut.CreateXiaomiShortcutFragment"
-        tools:layout="@layout/fragment_create_xiaomi_shortcut" />
+        android:name="org.mozilla.fenix.shortcut.CreateShortcutFragment" />
 
     <dialog
         android:id="@+id/shareFragment"
@@ -1345,8 +1277,7 @@
     </fragment>
     <dialog
         android:id="@+id/tabHistoryDialogFragment"
-        android:name="org.mozilla.fenix.tabhistory.TabHistoryDialogFragment"
-        tools:layout="@layout/fragment_tab_history_dialog">
+        android:name="org.mozilla.fenix.tabhistory.TabHistoryDialogFragment">
         <argument
             android:name="activeSessionId"
             app:argType="string"
@@ -1387,8 +1318,7 @@
         <fragment
             android:id="@+id/sitePermissionsExceptionsFragment"
             android:name="org.mozilla.fenix.settings.sitepermissions.SitePermissionsExceptionsFragment"
-            android:label="@string/preference_exceptions"
-            tools:layout="@layout/fragment_site_permissions_exceptions">
+            android:label="@string/preference_exceptions">
             <action
                 android:id="@+id/action_site_permissions_to_exceptions_to_site_permissions_details"
                 app:destination="@id/sitePermissionsDetailsExceptionsFragment"
@@ -1436,14 +1366,6 @@
         <argument
             android:name="addon"
             app:argType="mozilla.components.feature.addons.Addon" />
-    </fragment>
-    <fragment
-        android:id="@+id/notYetSupportedAddonFragment"
-        android:name="org.mozilla.fenix.addons.NotYetSupportedAddonFragment"
-        tools:layout="@layout/fragment_not_yet_supported_addons">
-        <argument
-            android:name="addons"
-            app:argType="mozilla.components.feature.addons.Addon[]" />
     </fragment>
     <fragment
         android:id="@+id/addonPermissionsDetailFragment"
@@ -1503,9 +1425,6 @@
             <action
                 android:id="@+id/action_addonsManagementFragment_to_installedAddonDetails"
                 app:destination="@id/installedAddonDetailsFragment" />
-            <action
-                android:id="@+id/action_addonsManagementFragment_to_notYetSupportedAddonFragment"
-                app:destination="@id/notYetSupportedAddonFragment" />
             <argument
                 android:name="installAddonId"
                 android:defaultValue="@null"
@@ -1563,16 +1482,14 @@
         <fragment
             android:id="@+id/nimbusExperimentsFragment"
             android:name="org.mozilla.fenix.nimbus.NimbusExperimentsFragment"
-            android:label="@string/preferences_nimbus_experiments"
-            tools:layout="@layout/mozac_service_nimbus_experiments">
+            android:label="@string/preferences_nimbus_experiments">
             <action
                 android:id="@+id/action_nimbusExperimentsFragment_to_nimbusBranchesFragment"
                 app:destination="@+id/nimbusBranchesFragment" />
         </fragment>
         <fragment
             android:id="@+id/nimbusBranchesFragment"
-            android:name="org.mozilla.fenix.nimbus.NimbusBranchesFragment"
-            tools:layout="@layout/mozac_service_nimbus_experiment_details">
+            android:name="org.mozilla.fenix.nimbus.NimbusBranchesFragment">
             <argument
                 android:name="experimentId"
                 app:argType="string" />
@@ -1671,13 +1588,7 @@
         app:startDestination="@id/savedLoginsFragment">
         <fragment
             android:id="@+id/savedLoginsFragment"
-            android:name="org.mozilla.fenix.settings.logins.fragment.SavedLoginsFragment">
-            <action
-                android:id="@+id/action_savedLoginsFragment_to_browserFragment"
-                app:destination="@id/browserFragment"
-                app:popUpTo="@id/settingsFragment"
-                app:popUpToInclusive="true" />
-        </fragment>
+            android:name="org.mozilla.fenix.settings.logins.fragment.SavedLoginsFragment" />
     </navigation>
 
     <dialog
@@ -1802,72 +1713,6 @@
         </dialog>
     </navigation>
 
-    <navigation
-        android:id="@+id/menu_dialog_graph"
-        app:startDestination="@id/menuDialogFragment">
-        <argument
-            android:name="accesspoint"
-            app:argType="org.mozilla.fenix.components.menu.MenuAccessPoint" />
-        <argument
-            android:name="customTabSessionId"
-            android:defaultValue="@null"
-            app:nullable="true"
-            app:argType="string" />
-        <argument
-            android:name="isSandboxCustomTab"
-            android:defaultValue="false"
-            app:argType="boolean" />
-        <dialog
-            android:id="@+id/menuDialogFragment"
-            android:name="org.mozilla.fenix.components.menu.MenuDialogFragment">
-            <argument
-                android:name="accesspoint"
-                app:argType="org.mozilla.fenix.components.menu.MenuAccessPoint" />
-            <argument
-                android:name="customTabSessionId"
-                android:defaultValue="@null"
-                app:nullable="true"
-                app:argType="string" />
-            <argument
-                android:name="isSandboxCustomTab"
-                android:defaultValue="false"
-                app:argType="boolean" />
-            <action
-               android:id="@+id/action_menuDialogFragment_to_storiesFragment"
-                app:destination="@id/storiesFragment"
-                app:popUpTo="@id/storiesFragment"
-                app:popUpToInclusive="false"
-                app:launchSingleTop="true" />
-            <action
-                android:id="@+id/action_menuDialogFragment_to_translationsDialogFragment"
-                app:destination="@id/translationsDialogFragment" />
-            <action
-                android:id="@+id/action_menuDialogFragment_to_summarizationFragment"
-                app:destination="@id/summarizationFragment" />
-            <action
-                android:id="@+id/action_menuDialogFragment_to_createShortcutFragment"
-                app:destination="@id/createShortcutFragment" />
-            <action
-                android:id="@+id/action_menuDialogFragmen_to_addonDetailsFragment"
-                app:destination="@id/addonDetailsFragment" />
-            <action
-                android:id="@+id/action_menuDialogFragment_to_loginsListFragment"
-                app:destination="@id/savedLogins" />
-            <action
-                android:id="@+id/action_menuDialogFragment_to_webCompatReporterFragment"
-                app:destination="@id/webCompatReporterFragment" />
-            <action
-                android:id="@+id/action_menuDialogFragment_to_installedAddonDetailsFragment"
-                app:destination="@id/installedAddonDetailsFragment" />
-            <action
-                android:id="@+id/action_menuDialogFragment_to_ipProtectionFragment"
-                app:destination="@id/ipProtectionFragment" />
-            <action
-                android:id="@+id/action_menuDialogFragment_to_tabGroupFlowFragment"
-                app:destination="@id/tabGroupFlowFragment" />
-        </dialog>
-    </navigation>
-
   <navigation
     android:id="@+id/menu_graph"
     app:startDestination="@id/menuFragment">
@@ -1921,6 +1766,10 @@
         app:destination="@id/savedLogins" />
 
       <action
+        android:id ="@+id/action_menuFragment_to_tabGroupFlowFragment"
+        app:destination="@id/tabGroupFlowFragment"/>
+
+      <action
         android:id="@+id/action_menuFragment_to_storiesFragment"
         app:destination="@id/storiesFragment"
         app:popUpTo="@id/storiesFragment"
@@ -1928,15 +1777,43 @@
         app:launchSingleTop="true" />
 
       <action
-        android:id="@+id/action_menuFragment_to_fenixCustomizeMenuFragment"
-        app:destination="@id/fenixCustomizeMenuFragment" />
+        android:id="@+id/action_menuFragment_to_customizeMenuFragment"
+        app:destination="@id/customize_menu_graph" />
     </dialog>
   </navigation>
 
-    <fragment
-      android:id="@+id/fenixCustomizeMenuFragment"
-      android:name="org.mozilla.fenix.components.menu.compose.customize.FenixCustomizeMenuFragment"
-      android:label="@string/customize_menu" />
+    <navigation
+        android:id="@+id/customize_menu_graph"
+        app:startDestination="@id/customizeMenuFragment">
+
+        <fragment
+            android:id="@+id/customizeMenuFragment"
+            android:name="org.mozilla.fenix.components.menu.compose.customize.CustomizeMenuFragment"
+            android:label="@string/customize_menu">
+            <action
+                android:id="@+id/action_customizeMenuFragment_to_menuFragment"
+                app:destination="@id/menu_graph" />
+            <action
+                android:id="@+id/action_customizeMenuFragment_to_editMenuItemsFragment"
+                app:destination="@id/editMenuItemsFragment"
+                app:enterAnim="@anim/slide_in_right"
+                app:exitAnim="@anim/slide_out_left"
+                app:popEnterAnim="@anim/slide_in_left"
+                app:popExitAnim="@anim/slide_out_right" />
+        </fragment>
+
+        <fragment
+            android:id="@+id/editMenuItemsFragment"
+            android:name="org.mozilla.fenix.components.menu.compose.customize.EditMenuItemsFragment"
+            android:label="@string/edit_menu_items">
+            <argument
+                android:name="sectionId"
+                app:argType="string" />
+            <action
+                android:id="@+id/action_editMenuItemsFragment_to_menuFragment"
+                app:destination="@id/menu_graph" />
+        </fragment>
+    </navigation>
 
     <navigation
         android:id="@+id/trust_panel_graph"

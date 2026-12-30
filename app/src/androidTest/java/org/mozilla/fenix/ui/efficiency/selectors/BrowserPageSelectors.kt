@@ -4,6 +4,7 @@
 
 package org.mozilla.fenix.ui.efficiency.selectors
 
+import mozilla.components.browser.errorpages.R as errorpagesR
 import mozilla.components.feature.app.links.R as applinksR
 import mozilla.components.feature.prompts.R as promptsR
 import mozilla.components.feature.summarize.R as summarizeR
@@ -28,8 +29,13 @@ object BrowserPageSelectors : SelectorContainer {
         ADDED_TO_SHORTCUTS_SNACKBAR,
         SHAKE_TO_SUMMARIZE_CFR,
         SIGN_IN_TO_SUMMARIZE_BOTTOM_SHEET,
+        SUMMARIZE_ERROR_BOTTOM_SHEET,
+        SUMMARIZED_PAGE_BOTTOM_SHEET,
+        SUMMARIZE_SETTINGS_SHEET,
         TRANSLATION_BANNER,
         OPEN_IN_APP_CFR,
+        ERROR_PAGE,
+        ARCHIVE_ERROR_PAGE,
     }
 
     val ENGINE_VIEW =
@@ -45,6 +51,75 @@ object BrowserPageSelectors : SelectorContainer {
             strategy = SelectorStrategy.UIAUTOMATOR_WITH_TEXT,
             value = "mozilla",
             description = "Page content",
+        )
+
+    // --- GeckoView error pages (about:neterror) ---
+
+    // The "no internet connection" error page title, matched by substring like the legacy
+    // BrowserRobot.verifyNoInternetConnectionErrorMessage (itemContainingText).
+    val NO_INTERNET_CONNECTION_ERROR_TITLE =
+        Selector(
+            strategy = SelectorStrategy.UIAUTOMATOR_WITH_TEXT_CONTAINS,
+            value = getStringResource(errorpagesR.string.mozac_browser_errorpages_no_internet_title_2),
+            description = "No internet connection error page title",
+        )
+
+    // The "Try Again" button on a GeckoView error page. A raw (unprefixed) DOM id, exactly as the
+    // legacy itemWithResId("errorTryAgain") matched it.
+    val ERROR_TRY_AGAIN_BUTTON =
+        Selector(
+            strategy = SelectorStrategy.UIAUTOMATOR_WITH_RAW_RES_ID,
+            value = "errorTryAgain",
+            description = "Error page 'Try Again' button",
+            groups = setOf(Group.ERROR_PAGE, Group.ARCHIVE_ERROR_PAGE),
+        )
+
+    // The same errorTryAgain button addressed as a UiObject2, for clicking. The UiObject strategy above clicks via
+    // clickAndSync, which on this web-content button intermittently reports a landed tap as a failure (~1/50);
+    // UiObject2.click() does not. Used only to tap, not for group presence.
+    val ERROR_TRY_AGAIN_BUTTON_FOR_CLICK =
+        Selector(
+            strategy = SelectorStrategy.UIAUTOMATOR2_BY_RAW_RES,
+            value = "errorTryAgain",
+            description = "Error page 'Try Again' button (for clicking)",
+        )
+
+    // Reloading an already-loaded page while offline yields either this page or the "no internet" one. If Gecko
+    // still has the host cached, the connect fails with NS_ERROR_CONNECTION_REFUSED and this page shows; if it
+    // has flushed it, the lookup fails with NS_ERROR_UNKNOWN_HOST, which AppRequestInterceptor.improveErrorType()
+    // rewrites to the "no internet" page.
+    val CONNECTION_FAILURE_ERROR_TITLE =
+        Selector(
+            strategy = SelectorStrategy.UIAUTOMATOR_WITH_TEXT_CONTAINS,
+            value = getStringResource(errorpagesR.string.mozac_browser_errorpages_connection_failure_title),
+            description = "Connection failure error page title",
+        )
+
+    // "Address Not Found" (ERROR_UNKNOWN_HOST) title, matched by text like the other error titles above: the injected
+    // page title is not reliably exposed by its errorTitleText DOM id.
+    val ADDRESS_NOT_FOUND_ERROR_TITLE =
+        Selector(
+            strategy = SelectorStrategy.UIAUTOMATOR_WITH_TEXT_CONTAINS,
+            value = getStringResource(errorpagesR.string.mozac_browser_errorpages_unknown_host_title),
+            description = "Address Not Found error page title",
+        )
+
+    // The "Check Archived Version" button, shown below "Try Again" on an eligible error page. Raw web DOM id.
+    val ERROR_CHECK_ARCHIVED_VERSION_BUTTON =
+        Selector(
+            strategy = SelectorStrategy.UIAUTOMATOR_WITH_RAW_RES_ID,
+            value = "viewArchivedButton",
+            description = "Error page 'Check Archived Version' button",
+            groups = setOf(Group.ARCHIVE_ERROR_PAGE),
+        )
+
+    // Explanatory text under the "Check Archived Version" button. Raw web DOM id.
+    val ERROR_ARCHIVE_DESCRIPTION =
+        Selector(
+            strategy = SelectorStrategy.UIAUTOMATOR_WITH_RAW_RES_ID,
+            value = "archiveDescription",
+            description = "Error page archived-version description text",
+            groups = setOf(Group.ARCHIVE_ERROR_PAGE),
         )
 
     // The Play control on the media test pages (video's custom <button>Play</button> and audio's native
@@ -155,6 +230,30 @@ object BrowserPageSelectors : SelectorContainer {
             strategy = SelectorStrategy.UIAUTOMATOR2_BY_TEXT_CONTAINS,
             value = text,
             description = "Page content '$text' long-press target",
+        )
+
+    // PAGE_CONTENT for a tap. A GeckoView tap can report UiObject.click() == false while the page's handlers are still
+    // being wired (the "Failed to click UiObject" flake), even though the tap lands. UiObject2.click() just injects the
+    // gesture. Same reasoning as PAGE_CONTENT_LONG_PRESS_TARGET.
+    @Suppress("FunctionName")
+    fun PAGE_CONTENT_TAP_TARGET(text: String = "") =
+        Selector(
+            strategy = SelectorStrategy.UIAUTOMATOR2_BY_TEXT_CONTAINS,
+            value = text,
+            description = "Page content '$text' tap target",
+        )
+
+    // Exact-text long-press target. A CONTAINS match on a bare word can also resolve to a linked image whose
+    // accessible name contains that word -- in pdfForm.pdf the painting is a Wikipedia hyperlink -- and long-pressing
+    // the image raises the link context menu instead of the text-selection bar. Matching the full text run exactly
+    // selects only the selectable caption node, not the image. Surrounding whitespace is ignored since the PDF.js text
+    // layer ends the last run of each line with a newline.
+    @Suppress("FunctionName")
+    fun PAGE_CONTENT_EXACT_LONG_PRESS_TARGET(text: String = "") =
+        Selector(
+            strategy = SelectorStrategy.UIAUTOMATOR2_BY_TRIMMED_TEXT,
+            value = text,
+            description = "Page content '$text' exact long-press target",
         )
 
     // An item on the GeckoView text-selection floating action bar (and the app's paste popup),
@@ -294,7 +393,7 @@ object BrowserPageSelectors : SelectorContainer {
     val TRANSLATED_SHEET_TRANSLATION_OPTIONS_BUTTON =
         Selector(
             strategy = SelectorStrategy.COMPOSE_BY_CONTENT_DESCRIPTION,
-            value = getStringResource(R.string.translation_option_bottom_sheet_title_heading),
+            value = getStringResource(R.string.translation_option_bottom_sheet_title_heading2),
             description = "Translated bottom sheet translation options button",
             groups = setOf(Group.NOT_TRANSLATED_PAGE_TRANSLATION_SHEET, Group.TRANSLATED_PAGE_TRANSLATION_SHEET),
         )
@@ -330,6 +429,13 @@ object BrowserPageSelectors : SelectorContainer {
             value = getStringResource(R.string.translation_toolbar_close_action),
             description = "Translation banner dismiss button",
             groups = setOf(Group.TRANSLATION_BANNER),
+        )
+
+    val TOUCH_OUTSIDE_AREA =
+        Selector(
+            strategy = SelectorStrategy.UIAUTOMATOR_WITH_RES_ID,
+            value = "touch_outside",
+            description = "Touch outside area",
         )
 
     val ADDED_TO_SHORTCUTS_SNACKBAR_TEXT =
@@ -467,11 +573,86 @@ object BrowserPageSelectors : SelectorContainer {
             description = "Web address form: city field",
         )
 
+    val ADDRESS_STATE_WEB_FIELD =
+        Selector(
+            strategy = SelectorStrategy.UIAUTOMATOR_WITH_COMPOSE_TAG,
+            value = "state",
+            description = "Web address form: state field",
+        )
+
     val ADDRESS_COUNTRY_WEB_FIELD =
         Selector(
             strategy = SelectorStrategy.UIAUTOMATOR_WITH_COMPOSE_TAG,
             value = "country",
             description = "Web address form: country field",
+        )
+
+    val ADDRESS_ZIP_WEB_FIELD =
+        Selector(
+            strategy = SelectorStrategy.UIAUTOMATOR_WITH_COMPOSE_TAG,
+            value = "zipCode",
+            description = "Web address form: zip code field",
+        )
+
+    val ADDRESS_TELEPHONE_WEB_FIELD =
+        Selector(
+            strategy = SelectorStrategy.UIAUTOMATOR_WITH_COMPOSE_TAG,
+            value = "telephone",
+            description = "Web address form: telephone field",
+        )
+
+    val ADDRESS_EMAIL_WEB_FIELD =
+        Selector(
+            strategy = SelectorStrategy.UIAUTOMATOR_WITH_COMPOSE_TAG,
+            value = "email",
+            description = "Web address form: email field",
+        )
+
+    // The settings EditAddress form has no apartment (address-line2) field, so a saved address always leaves it empty.
+    // Filling it on the web form while keeping every other field identical makes it a "superset" of the saved record,
+    // which is what turns the capture into an Update (vs Save) prompt -- see FormAutofillParent._onAddressSubmit.
+    val ADDRESS_APARTMENT_WEB_FIELD =
+        Selector(
+            strategy = SelectorStrategy.UIAUTOMATOR_WITH_COMPOSE_TAG,
+            value = "apartment",
+            description = "Web address form: apartment field",
+        )
+
+    val SAVE_ADDRESS_PROMPT =
+        Selector(
+            strategy = SelectorStrategy.UIAUTOMATOR_WITH_TEXT,
+            value = getStringResource(promptsR.string.mozac_feature_prompts_save_address_prompt_title),
+            description = "Save-address capture prompt",
+        )
+
+    val SAVE_ADDRESS_PROMPT_NOT_NOW_BUTTON =
+        Selector(
+            strategy = SelectorStrategy.COMPOSE_BY_TEXT,
+            value = getStringResource(promptsR.string.mozac_feature_prompt_not_now),
+            description = "Save-address capture prompt: 'Not now' button",
+        )
+
+    // Shown instead of SAVE_ADDRESS_PROMPT when the submitted address is mergeable into an existing saved one
+    // (no "different" field, at least one "superset"/"similar"). Compose dialog title, matched by text via UIAutomator.
+    val UPDATE_ADDRESS_PROMPT =
+        Selector(
+            strategy = SelectorStrategy.UIAUTOMATOR_WITH_TEXT,
+            value = getStringResource(promptsR.string.mozac_feature_prompts_update_address_prompt_title),
+            description = "Update-address capture prompt",
+        )
+
+    val UPDATE_ADDRESS_PROMPT_UPDATE_BUTTON =
+        Selector(
+            strategy = SelectorStrategy.COMPOSE_BY_TEXT,
+            value = getStringResource(promptsR.string.mozac_feature_prompt_update_confirmation),
+            description = "Update-address capture prompt: 'Update' button",
+        )
+
+    val UPDATE_ADDRESS_PROMPT_NOT_NOW_BUTTON =
+        Selector(
+            strategy = SelectorStrategy.COMPOSE_BY_TEXT,
+            value = getStringResource(promptsR.string.mozac_feature_prompt_dont_update_2),
+            description = "Update-address capture prompt: 'Not now' button",
         )
 
     // NOTE: the Android stylus-handwriting prompt that can cover this page is handled centrally via
@@ -700,6 +881,97 @@ object BrowserPageSelectors : SelectorContainer {
             value = "shake.to.summarize.bottom.sheet.drag.handle",
             description = "Sign in to summarize bottom sheet drag handle",
             groups = setOf(Group.SIGN_IN_TO_SUMMARIZE_BOTTOM_SHEET),
+        )
+
+    // The summarize error bottom sheet shown when summarization fails (e.g. the provider is unavailable).
+    val SUMMARIZE_ERROR_TITLE =
+        Selector(
+            strategy = SelectorStrategy.COMPOSE_BY_TEXT,
+            value = getStringResource(summarizeR.string.mozac_summarize_info_error_title),
+            description = "Summarize error bottom sheet title",
+            groups = setOf(Group.SUMMARIZE_ERROR_BOTTOM_SHEET),
+        )
+
+    val SUMMARIZE_ERROR_MESSAGE =
+        Selector(
+            strategy = SelectorStrategy.COMPOSE_BY_TEXT,
+            value = getStringResource(summarizeR.string.mozac_summarize_info_error_message),
+            description = "Summarize error bottom sheet message",
+            groups = setOf(Group.SUMMARIZE_ERROR_BOTTOM_SHEET),
+        )
+
+    val SUMMARIZE_ERROR_DISMISS_BUTTON =
+        Selector(
+            strategy = SelectorStrategy.COMPOSE_BY_TEXT,
+            value = getStringResource(summarizeR.string.mozac_summarize_error_dissmiss),
+            description = "Summarize error bottom sheet Dismiss button",
+            groups = setOf(Group.SUMMARIZE_ERROR_BOTTOM_SHEET),
+        )
+
+    // The loaded page summary sheet (SummaryContentLoaded): the model label, settings icon and AI disclaimer.
+    val SUMMARIZED_PAGE_SETTINGS_BUTTON =
+        Selector(
+            strategy = SelectorStrategy.COMPOSE_BY_CONTENT_DESCRIPTION,
+            value = getStringResource(summarizeR.string.mozac_summarize_settings_button_content_description),
+            description = "Summarized page settings button",
+            groups = setOf(Group.SUMMARIZED_PAGE_BOTTOM_SHEET),
+        )
+
+    val SUMMARIZED_PAGE_MODEL_LABEL =
+        Selector(
+            strategy = SelectorStrategy.COMPOSE_BY_TEXT,
+            value =
+                getStringResource(
+                    summarizeR.string.mozac_feature_summarize_summary_model,
+                    getStringResource(summarizeR.string.mozac_summarize_fake_llm_name),
+                ),
+            description = "Summarized page model label",
+            groups = setOf(Group.SUMMARIZED_PAGE_BOTTOM_SHEET),
+        )
+
+    val SUMMARIZED_PAGE_DISCLAIMER =
+        Selector(
+            strategy = SelectorStrategy.COMPOSE_BY_TEXT,
+            value = getStringResource(summarizeR.string.mozac_feature_summarize_disclaimer_message),
+            description = "Summarized page AI disclaimer",
+            groups = setOf(Group.SUMMARIZED_PAGE_BOTTOM_SHEET),
+        )
+
+    // The feedback controls only render once summarization completes, so this signals the Summarized state --
+    // settings can only be opened from there, not while the summary is still streaming.
+    val SUMMARIZED_PAGE_FEEDBACK_GOOD_BUTTON =
+        Selector(
+            strategy = SelectorStrategy.COMPOSE_BY_CONTENT_DESCRIPTION,
+            value = getStringResource(summarizeR.string.mozac_feature_summarize_feedback_good_content_description),
+            description = "Summarized page 'good summary' feedback button",
+        )
+
+    // A line of the rendered summary, matched by substring. RichText renders the streamed markdown into Compose Text
+    // nodes (emphasis like *bold* keeps "bold" as the node's text), so a substring match reads the visible summary
+    // regardless of how the lines are split across nodes.
+    @Suppress("FunctionName")
+    fun SUMMARY_CONTENT(text: String = "") =
+        Selector(
+            strategy = SelectorStrategy.COMPOSE_BY_TEXT_SUBSTRING,
+            value = text,
+            description = "Summary content '$text'",
+        )
+
+    // The embedded summarize settings opened from the summary's settings icon (SettingsAppBar + settings content).
+    val SUMMARIZE_SETTINGS_TITLE =
+        Selector(
+            strategy = SelectorStrategy.COMPOSE_BY_TEXT,
+            value = getStringResource(summarizeR.string.mozac_summarize_settings_title),
+            description = "Summarize settings title",
+            groups = setOf(Group.SUMMARIZE_SETTINGS_SHEET),
+        )
+
+    val SUMMARIZE_SETTINGS_BACK_BUTTON =
+        Selector(
+            strategy = SelectorStrategy.COMPOSE_BY_CONTENT_DESCRIPTION,
+            value = getStringResource(summarizeR.string.mozac_summarize_settings_back_content_description),
+            description = "Summarize settings back button",
+            groups = setOf(Group.SUMMARIZE_SETTINGS_SHEET),
         )
 
     // --- Strong (generated) password prompt ---

@@ -38,6 +38,7 @@ import mozilla.components.service.sync.autofill.AutofillCreditCardsAddressesStor
 import mozilla.components.ui.icons.R as iconsR
 import mozilla.components.ui.widgets.withCenterAlignedButtons
 import org.mozilla.fenix.Config
+import org.mozilla.fenix.GleanMetrics.CreditCards
 import org.mozilla.fenix.NavGraphDirections
 import org.mozilla.fenix.R
 import org.mozilla.fenix.components.LogMiddleware
@@ -56,6 +57,7 @@ import org.mozilla.fenix.settings.autofill.ui.AutofillSettingsMiddleware
 import org.mozilla.fenix.settings.autofill.ui.AutofillSettingsScreen
 import org.mozilla.fenix.settings.autofill.ui.AutofillSettingsState
 import org.mozilla.fenix.settings.autofill.ui.AutofillSettingsStore
+import org.mozilla.fenix.settings.autofill.ui.AutofillSettingsTelemetryMiddleware
 import org.mozilla.fenix.settings.biometric.BiometricPromptPreferenceFragment
 import org.mozilla.fenix.settings.requirePreference
 import org.mozilla.fenix.theme.FirefoxTheme
@@ -75,6 +77,7 @@ class AutofillSettingFragment : BiometricPromptPreferenceFragment(), SystemInset
     private val creditCardPreferences: List<Int> =
         listOf(
             R.string.pref_key_credit_cards_save_and_autofill_cards,
+            R.string.pref_key_credit_cards_save_security_code,
             R.string.pref_key_credit_cards_sync_cards_across_devices,
             R.string.pref_key_credit_cards_manage_cards,
         )
@@ -123,6 +126,7 @@ class AutofillSettingFragment : BiometricPromptPreferenceFragment(), SystemInset
         )
 
         updateSaveAndAutofillCardsSwitch()
+        updateSaveSecurityCodesSwitch()
 
         if (requireComponents.settings.addressFeature) {
             updateSaveAndAutofillAddressesSwitch()
@@ -133,7 +137,39 @@ class AutofillSettingFragment : BiometricPromptPreferenceFragment(), SystemInset
     internal fun updateSaveAndAutofillCardsSwitch() {
         requirePreference<SwitchPreferenceCompat>(R.string.pref_key_credit_cards_save_and_autofill_cards).apply {
             isChecked = context.components.settings.shouldAutofillCreditCardDetails
-            onPreferenceChangeListener = SharedPreferenceUpdater()
+            onPreferenceChangeListener =
+                object : SharedPreferenceUpdater() {
+                    override fun onPreferenceChange(preference: Preference, newValue: Any?): Boolean {
+                        val changed = super.onPreferenceChange(preference, newValue)
+                        updateSaveSecurityCodesSwitch()
+                        return changed
+                    }
+                }
+        }
+    }
+
+    /**
+     * Shows the "Save security codes" switch when saving security codes is enabled, and updates its state depending on
+     * the saved user preference.
+     */
+    internal fun updateSaveSecurityCodesSwitch() {
+        val settings = requireComponents.settings
+        requirePreference<SwitchPreferenceCompat>(R.string.pref_key_credit_cards_save_security_code).apply {
+            isVisible = settings.isCreditCardSecurityCodeEnabled
+            isChecked = settings.shouldAutofillCreditCardDetails && settings.shouldSaveCreditCardSecurityCode
+            summary =
+                getString(R.string.preferences_credit_cards_save_security_codes_summary, getString(R.string.app_name))
+            onPreferenceChangeListener =
+                object : SharedPreferenceUpdater() {
+                    override fun onPreferenceChange(preference: Preference, newValue: Any?): Boolean {
+                        (newValue as? Boolean)?.let {
+                            CreditCards.settingsSaveCvvToggleChanged.record(
+                                CreditCards.SettingsSaveCvvToggleChangedExtra(enabled = it)
+                            )
+                        }
+                        return super.onPreferenceChange(preference, newValue)
+                    }
+                }
         }
     }
 
@@ -149,24 +185,46 @@ class AutofillSettingFragment : BiometricPromptPreferenceFragment(), SystemInset
         ComposeView(requireContext()).apply {
             setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
             val buildStore = { _: NavHostController ->
-                val syncEnginesStatus = SyncEnginesStorage(requireContext()).getStatus()
+                val syncEnginesStorage = SyncEnginesStorage(requireContext())
+                val syncEnginesStatus = syncEnginesStorage.getStatus()
+                val isSyncEngineEnabled = { engine: SyncEngine ->
+                    if (requireComponents.backgroundServices.accountManager.isPerDeviceSyncing()) {
+                        syncEnginesStorage.isEnabled(engine)
+                    } else {
+                        syncEnginesStatus.getOrElse(engine) { false }
+                    }
+                }
+                val isAddressFeatureEnabled = requireComponents.settings.addressFeature
+                val isAddressSyncEnabled = requireComponents.settings.isAddressSyncEnabled
+                val isCreditCardSecurityCodeEnabled = requireComponents.settings.isCreditCardSecurityCodeEnabled
                 val autofillStore by
                     fragmentStore(
                         AutofillSettingsState.default.copy(
-                            saveFillAddresses = requireComponents.settings.shouldAutofillAddressDetails,
-                            saveFillCards = requireComponents.settings.shouldAutofillCreditCardDetails,
-                            syncAddresses = syncEnginesStatus.getOrElse(SyncEngine.Addresses) { false },
-                            syncCreditCards = syncEnginesStatus.getOrElse(SyncEngine.CreditCards) { false },
+                            shouldAutofillAddressDetails = requireComponents.settings.shouldAutofillAddressDetails,
+                            shouldAutofillCreditCardDetails =
+                                requireComponents.settings.shouldAutofillCreditCardDetails,
+                            shouldSaveCreditCardSecurityCode =
+                                requireComponents.settings.shouldSaveCreditCardSecurityCode,
+                            syncAddresses = isSyncEngineEnabled(SyncEngine.Addresses),
+                            syncCreditCards = isSyncEngineEnabled(SyncEngine.CreditCards),
                             accountAuthState =
                                 if (requireComponents.settings.signedInFxaAccount) {
                                     AccountAuthState.Authenticated
                                 } else {
                                     AccountAuthState.LoggedOut
                                 },
+                            isAddressFeatureEnabled = isAddressFeatureEnabled,
+                            isAddressSyncEnabled = isAddressSyncEnabled,
+                            isCreditCardSecurityCodeEnabled = isCreditCardSecurityCodeEnabled,
                         )
                     ) {
                         AutofillSettingsStore(
-                            initialState = it,
+                            initialState =
+                                it.copy(
+                                    isAddressFeatureEnabled = isAddressFeatureEnabled,
+                                    isAddressSyncEnabled = isAddressSyncEnabled,
+                                    isCreditCardSecurityCodeEnabled = isCreditCardSecurityCodeEnabled,
+                                ),
                             middleware =
                                 listOf(
                                     LogMiddleware(
@@ -174,6 +232,7 @@ class AutofillSettingFragment : BiometricPromptPreferenceFragment(), SystemInset
                                         shouldIncludeDetailedData = { Config.channel.isDebug },
                                     ),
                                     createAutofillSettingsMiddleware(),
+                                    AutofillSettingsTelemetryMiddleware(),
                                 ),
                         )
                     }
@@ -185,7 +244,6 @@ class AutofillSettingFragment : BiometricPromptPreferenceFragment(), SystemInset
                     AutofillSettingsScreen(
                         buildStore = buildStore,
                         accountManager = requireComponents.backgroundServices.accountManager,
-                        isAddressSyncEnabled = requireComponents.settings.isAddressSyncEnabled,
                     )
                 }
             }
@@ -195,9 +253,7 @@ class AutofillSettingFragment : BiometricPromptPreferenceFragment(), SystemInset
         AutofillSettingsMiddleware(
             autofillSettingsStorage = requireContext().components.core.autofillStorage,
             accountManager = requireComponents.backgroundServices.accountManager,
-            updateSaveFillStatus = { destination, newValue ->
-                updateSaveFillStatus(destination, newValue)
-            },
+            settings = requireComponents.settings,
             updateSyncStatusAcrossDevices = { destination, newValue ->
                 updateSyncStatusAcrossDevices(destination, newValue)
             },
@@ -211,6 +267,7 @@ class AutofillSettingFragment : BiometricPromptPreferenceFragment(), SystemInset
         super.onViewCreated(view, savedInstanceState)
 
         if (requireComponents.settings.enableComposeAutofillSettings) {
+            setBiometricPrompt(view, emptyList())
             return
         }
 
@@ -442,7 +499,8 @@ class AutofillSettingFragment : BiometricPromptPreferenceFragment(), SystemInset
         startForResult.launch(intent)
     }
 
-    private fun goToFragment(destination: String) {
+    @VisibleForTesting
+    internal fun goToFragment(destination: String) {
         with(AutofillScreenDestination) {
             when (destination) {
                 ADD_ADDRESS -> {
@@ -456,7 +514,7 @@ class AutofillSettingFragment : BiometricPromptPreferenceFragment(), SystemInset
                 }
 
                 MANAGE_CREDIT_CARDS -> {
-                    navigateToCreditCardManagementFragment()
+                    verifyCredentialsOrShowSetupWarning(requireContext(), emptyList())
                 }
                 SYNC_SIGN_IN -> {
                     syncSignIn()
@@ -500,18 +558,6 @@ class AutofillSettingFragment : BiometricPromptPreferenceFragment(), SystemInset
             }
         viewLifecycleOwner.lifecycleScope.launch {
             requireComponents.backgroundServices.accountManager.setEngineEnabled(engine, newValue)
-        }
-    }
-
-    private fun updateSaveFillStatus(destination: String, newValue: Boolean) {
-        when (destination) {
-            AutofillScreenDestination.ADDRESS -> {
-                requireComponents.settings.shouldAutofillAddressDetails = newValue
-            }
-
-            AutofillScreenDestination.CREDIT_CARD -> {
-                requireComponents.settings.shouldAutofillCreditCardDetails = newValue
-            }
         }
     }
 

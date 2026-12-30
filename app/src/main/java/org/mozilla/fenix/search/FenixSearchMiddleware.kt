@@ -21,10 +21,10 @@ import kotlinx.coroutines.launch
 import mozilla.components.browser.state.action.AwesomeBarAction
 import mozilla.components.browser.state.ext.getUrl
 import mozilla.components.browser.state.search.DefaultSearchEngineProvider
+import mozilla.components.browser.state.search.SearchAccessPoint
 import mozilla.components.browser.state.search.SearchEngine
 import mozilla.components.browser.state.selector.findTab
 import mozilla.components.browser.state.store.BrowserStore
-import mozilla.components.compose.browser.toolbar.store.BrowserEditToolbarAction
 import mozilla.components.compose.browser.toolbar.store.BrowserEditToolbarAction.SearchQueryUpdated
 import mozilla.components.compose.browser.toolbar.store.BrowserToolbarStore
 import mozilla.components.compose.browser.toolbar.ui.BrowserToolbarQuery
@@ -40,9 +40,10 @@ import mozilla.components.lib.state.Middleware
 import mozilla.components.lib.state.State
 import mozilla.components.lib.state.Store
 import mozilla.components.lib.state.ext.flow
-import mozilla.components.support.ktx.util.URLStringUtils
+import mozilla.components.support.ktx.util.UrlStringUtils
 import mozilla.components.support.utils.ClipboardHandler
 import mozilla.telemetry.glean.private.NoExtras
+import org.mozilla.fenix.GleanMetrics.Awesomebar
 import org.mozilla.fenix.GleanMetrics.BookmarksManagement
 import org.mozilla.fenix.GleanMetrics.Events
 import org.mozilla.fenix.GleanMetrics.History
@@ -55,8 +56,9 @@ import org.mozilla.fenix.components.AppStore
 import org.mozilla.fenix.components.NimbusComponents
 import org.mozilla.fenix.components.UseCases
 import org.mozilla.fenix.components.appstate.AppAction.SearchAction.SearchEngineSelected
-import org.mozilla.fenix.components.appstate.AppAction.URLCopiedToClipboard
+import org.mozilla.fenix.components.appstate.AppAction.UrlCopiedToClipboard
 import org.mozilla.fenix.components.metrics.MetricsUtils
+import org.mozilla.fenix.components.metrics.toSearchAccessPoint
 import org.mozilla.fenix.components.search.BOOKMARKS_SEARCH_ENGINE_ID
 import org.mozilla.fenix.components.search.HISTORY_SEARCH_ENGINE_ID
 import org.mozilla.fenix.components.search.TABS_SEARCH_ENGINE_ID
@@ -193,18 +195,18 @@ class FenixSearchMiddleware(
                     }
                 }
                 browserStore.dispatch(AwesomeBarAction.SuggestionClicked(suggestion))
-                toolbarStore.dispatch(BrowserEditToolbarAction.SearchQueryUpdated(BrowserToolbarQuery("")))
+                toolbarStore.dispatch(SearchQueryUpdated(BrowserToolbarQuery("")))
                 suggestion.onSuggestionClicked?.invoke()
             }
 
             is SuggestionSelected -> {
                 action.suggestion.editSuggestion?.let {
                     toolbarStore.dispatch(
-                        BrowserEditToolbarAction.SearchQueryUpdated(
+                        SearchQueryUpdated(
                             query =
                                 BrowserToolbarQuery(
                                     if (action.suggestion.flags.any { flag -> flag in URL_SUGGESTION_FLAGS }) {
-                                        URLStringUtils.toLosslessEditableUrl(it)
+                                        UrlStringUtils.toLosslessEditableUrl(it)
                                     } else {
                                         it
                                     }
@@ -212,6 +214,8 @@ class FenixSearchMiddleware(
                             isQueryPrefilled = true,
                         )
                     )
+
+                    Awesomebar.suggestionAutocompleted.record()
                 }
             }
 
@@ -279,16 +283,19 @@ class FenixSearchMiddleware(
         } ?: store.state.defaultEngine?.let { handleSearchShortcutEngineSelected(store, it) }
     }
 
+    /** Whether trending searches, recent searches or shortcuts should be shown before the user types anything. */
+    private fun shouldShowZeroStateSuggestions(state: SearchFragmentState) =
+        with(state) {
+            (showTrendingSearches || showRecentSearches || showShortcutsSuggestions) &&
+                (searchStartedForCurrentUrl || settings.enableHomepageTrendingRecentSearch)
+        }
+
     /** Check if new search suggestions should be shown based on the current search query. */
     private fun maybeShowSearchSuggestions(
         store: Store<SearchFragmentState, SearchFragmentAction>,
         query: String,
     ) {
-        val shouldShowTrendingSearches =
-            store.state.run {
-                (showTrendingSearches || showRecentSearches) &&
-                    (searchStartedForCurrentUrl || settings.enableHomepageTrendingRecentSearch)
-            }
+        val shouldShowZeroStateSuggestions = shouldShowZeroStateSuggestions(store.state)
         val shouldShowSearchSuggestions =
             with(store.state) {
                 !isCurrentUrl(query, currentTabData?.url) && query.isNotBlank()
@@ -298,7 +305,7 @@ class FenixSearchMiddleware(
                 query.isBlank() &&
                 appStore.state.searchState.sourceTabId?.let { browserStore.state.findTab(it) } != null
         val shouldShowSuggestions =
-            shouldShowTrendingSearches || shouldShowSearchSuggestions || shouldShowCurrentWebsiteDetails
+            shouldShowZeroStateSuggestions || shouldShowSearchSuggestions || shouldShowCurrentWebsiteDetails
 
         store.dispatch(SearchSuggestionsVisibilityUpdated(shouldShowSuggestions))
 
@@ -385,6 +392,12 @@ class FenixSearchMiddleware(
             ) {
                 val searchEngine = store.state.searchEngineSource.searchEngine
 
+                val searchAccessPoint =
+                    when (store.state.searchAccessPoint) {
+                        MetricsUtils.Source.NONE -> MetricsUtils.Source.SUGGESTION
+                        else -> store.state.searchAccessPoint
+                    }
+
                 openToBrowserAndLoad(
                     url = searchTerms,
                     createNewTab =
@@ -396,13 +409,8 @@ class FenixSearchMiddleware(
                     usePrivateMode = browsingModeManager.mode.isPrivate,
                     forceSearch = true,
                     searchEngine = searchEngine,
+                    accessPoint = searchAccessPoint.toSearchAccessPoint(),
                 )
-
-                val searchAccessPoint =
-                    when (store.state.searchAccessPoint) {
-                        MetricsUtils.Source.NONE -> MetricsUtils.Source.SUGGESTION
-                        else -> store.state.searchAccessPoint
-                    }
 
                 if (searchEngine != null) {
                     MetricsUtils.recordSearchMetrics(
@@ -436,6 +444,7 @@ class FenixSearchMiddleware(
         forceSearch: Boolean = false,
         searchEngine: SearchEngine? = null,
         flags: LoadUrlFlags = LoadUrlFlags.none(),
+        accessPoint: String = SearchAccessPoint.DEFAULT,
     ) {
         navController.navigate(R.id.browserFragment)
         useCases.fenixBrowserUseCases.loadUrlOrSearch(
@@ -445,6 +454,7 @@ class FenixSearchMiddleware(
             forceSearch = forceSearch,
             searchEngine = searchEngine,
             flags = flags,
+            accessPoint = accessPoint,
         )
     }
 
@@ -605,7 +615,7 @@ class FenixSearchMiddleware(
         // and only show our snackbar when Android will not show an indication by default.
         // See https://developer.android.com/develop/ui/views/touch-and-input/copy-paste#duplicate-notifications).
         if (Build.VERSION.SDK_INT <= Build.VERSION_CODES.S_V2) {
-            appStore.dispatch(URLCopiedToClipboard)
+            appStore.dispatch(UrlCopiedToClipboard)
         }
     }
 
@@ -614,7 +624,7 @@ class FenixSearchMiddleware(
         val searchTerms = session.content.searchTerms
         val currentInput =
             when (searchTerms.isEmpty()) {
-                true -> session.getUrl()?.let(URLStringUtils::toLosslessEditableUrl)
+                true -> session.getUrl()?.let(UrlStringUtils::toLosslessEditableUrl)
                 else -> searchTerms
             }
 

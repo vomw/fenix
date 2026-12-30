@@ -5,6 +5,7 @@
 package org.mozilla.fenix.components.metrics
 
 import android.app.Application
+import android.os.SystemClock
 import androidx.annotation.VisibleForTesting
 import com.adjust.sdk.AdjustConfig
 import com.adjust.sdk.AdjustEvent
@@ -187,10 +188,14 @@ class AdjustMetricsService(
     }
 
     private fun setAttributionChangedListener(config: AdjustConfig, settings: Settings) {
-        val timerId = AdjustAttribution.adjustAttributionTime.start()
+        // TODO(bug 2090806, bug 2103545): Avoid Glean's start/stopAndAccumulate API here, because it crashes when
+        // this runs before Glean init. Switch back once Glean's timers are safe to use before init.
+        val startTime = SystemClock.uptimeMillis()
 
         config.setOnAttributionChangedListener {
-            AdjustAttribution.adjustAttributionTime.stopAndAccumulate(timerId)
+            AdjustAttribution.adjustAttributionTime.accumulateSingleSample(
+                (SystemClock.uptimeMillis() - startTime).toULong()
+            )
 
             if (!it.network.isNullOrEmpty()) {
                 settings.adjustNetwork = it.network

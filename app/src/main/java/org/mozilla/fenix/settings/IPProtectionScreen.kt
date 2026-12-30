@@ -2,15 +2,12 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
 
-@file:OptIn(ExperimentalAndroidComponentsApi::class)
-
 package org.mozilla.fenix.settings
 
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -21,12 +18,13 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
@@ -35,6 +33,8 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -51,6 +51,7 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.tooling.preview.PreviewParameter
 import androidx.compose.ui.unit.dp
+import java.text.NumberFormat
 import kotlin.time.Instant
 import mozilla.components.ExperimentalAndroidComponentsApi
 import mozilla.components.compose.base.LinkText
@@ -60,9 +61,10 @@ import mozilla.components.compose.base.Switch
 import mozilla.components.compose.base.annotation.FlexibleWindowPreview
 import mozilla.components.compose.base.button.FilledButton
 import mozilla.components.compose.base.button.IconButton
-import mozilla.components.compose.base.modifier.debouncedToggleable
+import mozilla.components.compose.base.list.TextListItem
 import mozilla.components.compose.base.theme.PreviewThemeProvider
 import mozilla.components.compose.base.theme.Theme
+import mozilla.components.compose.base.utils.parseHtml
 import mozilla.components.concept.engine.ipprotection.ServiceState
 import mozilla.components.feature.ipprotection.store.state.AccountState
 import mozilla.components.feature.ipprotection.store.state.AccountStatus
@@ -78,14 +80,23 @@ import mozilla.components.feature.ipprotection.store.state.Uninitialized
 import mozilla.components.feature.ipprotection.store.state.UsageQuota
 import mozilla.components.feature.ipprotection.store.state.gigabytes
 import mozilla.components.feature.ipprotection.store.state.ipProtectionStatus
-import mozilla.components.feature.ipprotection.store.state.isActivationInFlight
+import mozilla.components.service.nimbus.messaging.MessageAction
+import mozilla.components.service.nimbus.messaging.NoSurfaceOptions
+import mozilla.components.service.nimbus.messaging.SettingsVpnCardContent
+import mozilla.components.service.nimbus.messaging.TypedMessage
+import mozilla.components.service.nimbus.messaging.types.VpnSettingsMessage
 import mozilla.components.ui.icons.R as iconsR
 import org.mozilla.fenix.R
-import org.mozilla.fenix.compose.list.TextListItem
 import org.mozilla.fenix.compose.settings.SettingsSectionHeader
+import org.mozilla.fenix.messaging.MessageController
+import org.mozilla.fenix.messaging.NoOpMessageController
+import org.mozilla.fenix.nimbus.FxNimbus
+import org.mozilla.fenix.settings.ipprotection.IPProtectionMessageCard
 import org.mozilla.fenix.theme.FirefoxTheme
 
 private val PROMO_ILLUSTRATION_SIZE = 60.dp
+private const val MESSAGE_TITLE_KEY_FXA_LIMIT = "fxa_data_limit_gb"
+private const val MESSAGE_TITLE_KEY_GPI_LIMIT = "gpi_data_limit_gb"
 
 /**
  * The main VPN / IP Protection settings screen.
@@ -104,6 +115,8 @@ private val PROMO_ILLUSTRATION_SIZE = 60.dp
  * @param onLocationClicked Called when the VPN location row is tapped.
  * @param isLocationSelectionEnabled Whether the location row is interactive. When `false`, the row is displayed without
  *   a click affordance.
+ * @param message The Nimbus message selected for the VPN surface, or null.
+ * @param messageController Handles the interactions with the [message].
  */
 @Suppress("LongParameterList")
 @Composable
@@ -119,6 +132,8 @@ fun IPProtectionScreen(
     onNavigateBack: () -> Unit,
     onLocationClicked: () -> Unit,
     isLocationSelectionEnabled: Boolean = false,
+    message: TypedMessage<*, SettingsVpnCardContent>? = null,
+    messageController: MessageController,
 ) {
     val screenTitle = stringResource(R.string.ip_protection_settings_title)
     val status = state.ipProtectionStatus
@@ -148,8 +163,15 @@ fun IPProtectionScreen(
                 )
 
                 VpnToggleRow(
-                    checked = status == IPProtectionStatus.Enabled,
-                    enabled = status == IPProtectionStatus.Disabled || status == IPProtectionStatus.Enabled,
+                    checked =
+                        status == IPProtectionStatus.Enabled ||
+                            status == IPProtectionStatus.Activating ||
+                            status == IPProtectionStatus.ConnectionError,
+                    enabled =
+                        status == IPProtectionStatus.Disabled ||
+                            status == IPProtectionStatus.Activating ||
+                            status == IPProtectionStatus.Enabled ||
+                            status == IPProtectionStatus.ConnectionError,
                     onToggle = onVpnToggle,
                 )
 
@@ -162,6 +184,8 @@ fun IPProtectionScreen(
                             quota = usageQuota,
                             isDataLimitReached = state.proxyStatus is Authorized.DataLimitReached,
                             onLearnMoreClick = onLearnMoreClick,
+                            message = message,
+                            messageController = messageController,
                         )
 
                         HorizontalDivider()
@@ -171,7 +195,6 @@ fun IPProtectionScreen(
                         selectedLocation = state.locationState.selectedLocation,
                         onLocationClicked = onLocationClicked,
                         enabled = isLocationSelectionEnabled,
-                        isActivating = state.isActivationInFlight,
                     )
                 } else {
                     GetStartedSection(
@@ -184,7 +207,7 @@ fun IPProtectionScreen(
     }
 }
 
-private fun IPProtectionStatus.isReadyToUse() =
+internal fun IPProtectionStatus.isReadyToUse() =
     when (this) {
         IPProtectionStatus.Disabled,
         IPProtectionStatus.Activating,
@@ -198,7 +221,6 @@ private fun IPProtectionStatus.isReadyToUse() =
         IPProtectionStatus.AwaitingService -> false
     }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun IPProtectionTopAppBar(
     showDebugAction: Boolean,
@@ -250,6 +272,8 @@ private fun DataLimitSection(
     isDataLimitReached: Boolean,
     quota: UsageQuota.Metered,
     onLearnMoreClick: () -> Unit,
+    message: TypedMessage<*, SettingsVpnCardContent>? = null,
+    messageController: MessageController,
 ) {
     Column(
         modifier =
@@ -268,10 +292,12 @@ private fun DataLimitSection(
         if (!isDataLimitReached) {
             Text(
                 text =
-                    stringResource(
-                        R.string.ip_protection_data_limit_value,
-                        quota.remaining.gigabytes,
-                        quota.max.gigabytes,
+                    parseHtml(
+                        stringResource(
+                            R.string.ip_protection_data_limit_value_styled,
+                            quota.remaining.gigabytes,
+                            quota.max.gigabytes,
+                        )
                     ),
                 style = FirefoxTheme.typography.body2,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -316,14 +342,70 @@ private fun DataLimitSection(
                     vertical = FirefoxTheme.layout.space.static150,
                 ),
     )
+
+    if (message != null) {
+        MessageCard(message, messageController)
+    }
 }
 
 @Composable
-private fun ColumnScope.GetStartedSection(
+private fun MessageCard(message: TypedMessage<*, SettingsVpnCardContent>, messageController: MessageController) {
+    val feature = FxNimbus.features.ipProtection.value()
+    val locale = LocalLocale.current
+    val numberFormat = remember(locale) { NumberFormat.getIntegerInstance(locale.platformLocale) }
+
+    val vpnMessage =
+        VpnSettingsMessage.createFrom(
+            content = message.content,
+            locale = locale.platformLocale,
+            titleArgsReplacements =
+                buildMap {
+                    numberFormat.safeFormat(feature.dataLimitGigabyte)?.let {
+                        put(MESSAGE_TITLE_KEY_FXA_LIMIT, it)
+                    }
+                    numberFormat.safeFormat(feature.gpiDataLimitGigabytes)?.let {
+                        put(MESSAGE_TITLE_KEY_GPI_LIMIT, it)
+                    }
+                },
+        ) ?: return
+
+    LaunchedEffect(message.id) { messageController.onMessageDisplayed(message.id) }
+
+    IPProtectionMessageCard(
+        modifier =
+            Modifier.padding(
+                    start = FirefoxTheme.layout.space.dynamic200,
+                    end = FirefoxTheme.layout.space.dynamic200,
+                    bottom = FirefoxTheme.layout.space.static150,
+                )
+                .fillMaxWidth(),
+        message = vpnMessage,
+        onAction = {
+            messageController.onMessagePressed(
+                message.id,
+                MessageController.ActionName.PRIMARY_BUTTON,
+                message.content.messageAction,
+            )
+        },
+        onDismiss = { messageController.onMessageDismissed(message.id) },
+    )
+}
+
+@Composable
+private fun NumberFormat.safeFormat(value: Int): String? {
+    return try {
+        format(value)
+    } catch (_: NumberFormatException) {
+        null
+    }
+}
+
+@Composable
+private fun GetStartedSection(
     status: IPProtectionStatus,
     onGetStartedClick: () -> Unit,
 ) {
-    Spacer(modifier = Modifier.weight(1f))
+    Spacer(modifier = Modifier.height(20.dp))
 
     val text =
         when (status) {
@@ -353,11 +435,7 @@ private fun VpnLocationSection(
     selectedLocation: Location,
     onLocationClicked: () -> Unit,
     enabled: Boolean,
-    isActivating: Boolean,
 ) {
-    // The row keeps its enabled appearance while activating, it just stops being tappable.
-    val isClickable = enabled && !isActivating
-
     SettingsSectionHeader(
         text = stringResource(R.string.ip_protection_location_section),
         modifier =
@@ -377,13 +455,13 @@ private fun VpnLocationSection(
                         stringResource(R.string.firefox),
                     ),
                 maxDescriptionLines = Int.MAX_VALUE,
-                onClick = onLocationClicked.takeIf { isClickable },
+                onClick = onLocationClicked.takeIf { enabled },
             )
         }
         is Country -> {
             TextListItem(
                 label = selectedLocation.displayName(LocalLocale.current.platformLocale),
-                onClick = onLocationClicked.takeIf { isClickable },
+                onClick = onLocationClicked.takeIf { enabled },
             )
         }
     }
@@ -395,11 +473,12 @@ private fun VpnToggleRow(
     enabled: Boolean,
     onToggle: (Boolean) -> Unit,
 ) {
+    val colors = ListItemDefaults.colors()
     Row(
         modifier =
             Modifier.fillMaxWidth()
                 .defaultMinSize(minHeight = 56.dp)
-                .debouncedToggleable(
+                .toggleable(
                     value = checked,
                     enabled = enabled,
                     role = Role.Switch,
@@ -413,15 +492,15 @@ private fun VpnToggleRow(
         horizontalArrangement = Arrangement.spacedBy(FirefoxTheme.layout.space.static200),
     ) {
         Icon(
-            painter = painterResource(mozilla.components.ui.icons.R.drawable.mozac_ic_globe_24),
+            painter = painterResource(iconsR.drawable.mozac_ic_globe_24),
             contentDescription = null,
-            tint = MaterialTheme.colorScheme.onSurface,
+            tint = if (enabled) colors.leadingContentColor else colors.disabledLeadingContentColor,
         )
         Text(
             text = stringResource(R.string.ip_protection_toggle_label),
             modifier = Modifier.weight(1f),
             style = FirefoxTheme.typography.subtitle1,
-            color = MaterialTheme.colorScheme.onSurface,
+            color = if (enabled) colors.contentColor else colors.disabledContentColor,
         )
         Switch(
             checked = checked,
@@ -547,6 +626,7 @@ private fun IPProtectionScreenActivePreview(@PreviewParameter(PreviewThemeProvid
             onDebugActionClick = {},
             onNavigateBack = {},
             onLocationClicked = {},
+            messageController = NoOpMessageController,
         )
     }
 }
@@ -579,6 +659,7 @@ private fun IPProtectionScreenActivatingPreview(@PreviewParameter(PreviewThemePr
             onNavigateBack = {},
             onLocationClicked = {},
             isLocationSelectionEnabled = true,
+            messageController = NoOpMessageController,
         )
     }
 }
@@ -605,6 +686,7 @@ private fun IPProtectionScreenNotEnrolledPreview(@PreviewParameter(PreviewThemeP
             onDebugActionClick = {},
             onNavigateBack = {},
             onLocationClicked = {},
+            messageController = NoOpMessageController,
         )
     }
 }
@@ -636,6 +718,7 @@ private fun IPProtectionScreenPausedPreview(@PreviewParameter(PreviewThemeProvid
             onDebugActionClick = {},
             onNavigateBack = {},
             onLocationClicked = {},
+            messageController = NoOpMessageController,
         )
     }
 }
@@ -666,6 +749,51 @@ private fun IPProtectionScreenConnectingPreview(@PreviewParameter(PreviewThemePr
             onDebugActionClick = {},
             onNavigateBack = {},
             onLocationClicked = {},
+            messageController = NoOpMessageController,
+        )
+    }
+}
+
+@OptIn(ExperimentalAndroidComponentsApi::class)
+@FlexibleWindowPreview
+@Composable
+private fun IPProtectionScreenMessagePreview(@PreviewParameter(PreviewThemeProvider::class) theme: Theme) {
+    FirefoxTheme(theme = theme) {
+        IPProtectionScreen(
+            state =
+                IPProtectionState(
+                    eligibilityStatus = EligibilityStatus.Eligible,
+                    proxyStatus = Authorized.Active,
+                    serviceStatus = ServiceState.Ready,
+                    usageQuota =
+                        UsageQuota.Metered(
+                            max = FiftyGb,
+                            remaining = FortyGb,
+                        ),
+                ),
+            snackbarHostState = SnackbarHostState(),
+            promoDate = null,
+            message =
+                TypedMessage(
+                    id = "id",
+                    surfaceOptions = NoSurfaceOptions,
+                    content =
+                        SettingsVpnCardContent(
+                            title = "Boost your VPN data limit to 50 GB",
+                            titleArgs = emptyList(),
+                            text = "",
+                            buttonLabel = "Sign in",
+                            messageAction = MessageAction(action = ""),
+                        ),
+                ),
+            onVpnToggle = {},
+            onLearnMoreClick = {},
+            onGetStartedClick = {},
+            showDebugAction = false,
+            onDebugActionClick = {},
+            onNavigateBack = {},
+            onLocationClicked = {},
+            messageController = NoOpMessageController,
         )
     }
 }

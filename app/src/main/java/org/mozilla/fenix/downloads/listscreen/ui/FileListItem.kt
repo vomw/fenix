@@ -38,6 +38,7 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.tooling.preview.PreviewParameter
 import androidx.compose.ui.unit.dp
 import mozilla.components.compose.base.button.IconButton
+import mozilla.components.compose.base.list.SelectableListItem
 import mozilla.components.compose.base.menu.DropdownMenu
 import mozilla.components.compose.base.menu.MenuItem
 import mozilla.components.compose.base.modifier.thenConditional
@@ -48,7 +49,6 @@ import mozilla.components.feature.media.R as mediaR
 import mozilla.components.ui.icons.R as iconsR
 import org.mozilla.fenix.R
 import org.mozilla.fenix.compose.SwipeToDismissBackground
-import org.mozilla.fenix.compose.list.SelectableListItem
 import org.mozilla.fenix.compose.rememberSwipeToDismissBoxState
 import org.mozilla.fenix.compose.swipeToDismissFade
 import org.mozilla.fenix.downloads.listscreen.DownloadsListTestTag
@@ -269,13 +269,14 @@ private fun AfterListItemAction(
         }
     }
 
-    Spacer(modifier = Modifier.width(24.dp))
+    Spacer(modifier = Modifier.width(FirefoxTheme.layout.space.static300))
 
     IconButton(
         onClick = { menuExpanded = true },
         contentDescription = stringResource(id = R.string.content_description_menu),
         modifier =
-            Modifier.size(24.dp).testTag("${DownloadsListTestTag.DOWNLOADS_LIST_ITEM_MENU}.${fileItem.fileName}"),
+            Modifier.size(FirefoxTheme.layout.size.static300)
+                .testTag("${DownloadsListTestTag.DOWNLOADS_LIST_ITEM_MENU}.${fileItem.fileName}"),
     ) {
         Icon(
             painter = painterResource(id = iconsR.drawable.mozac_ic_more_vertical_round_24),

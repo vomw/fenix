@@ -23,6 +23,7 @@ import mozilla.components.lib.crash.service.socorro.MozillaSocorroService
 import mozilla.components.lib.crash.store.CrashReportOption
 import mozilla.components.support.ktx.android.content.isMainProcess
 import mozilla.components.support.utils.Browsers
+import mozilla.components.support.utils.BuildMetadata
 import mozilla.components.support.utils.RunWhenReadyQueue
 import mozilla.components.support.utils.ext.packageManagerCompatHelper
 import org.mozilla.fenix.BuildConfig
@@ -45,7 +46,6 @@ import org.mozilla.fenix.crashes.NimbusExperimentDataProvider
 import org.mozilla.fenix.crashes.ReleaseRuntimeTagProvider
 import org.mozilla.fenix.crashes.crashReportOption
 import org.mozilla.fenix.ext.getCustomGleanServerUrlIfAvailable
-import org.mozilla.fenix.perf.lazyMonitored
 import org.mozilla.fenix.utils.Settings
 import org.mozilla.geckoview.BuildConfig.MOZ_APP_BUILDID
 import org.mozilla.geckoview.BuildConfig.MOZ_APP_VENDOR
@@ -58,8 +58,9 @@ class Analytics(
     private val settings: Settings,
     private val nimbusComponents: NimbusComponents,
     private val runWhenReadyQueue: RunWhenReadyQueue,
+    val buildMetadata: BuildMetadata,
 ) {
-    val crashReporter: CrashReporter by lazyMonitored {
+    val crashReporter: CrashReporter by lazy {
         val services = mutableListOf<CrashReporterService>()
         val distributionId = "Mozilla"
 
@@ -91,12 +92,14 @@ class Analytics(
             services.add(sentryService)
         }
 
+        val appName = "Fenix"
+
         // The name "Fenix" here matches the product name on Socorro and is unrelated to the actual app name:
         // https://bugzilla.mozilla.org/show_bug.cgi?id=1523284
         val socorroService =
             MozillaSocorroService(
                 context,
-                appName = "Fenix",
+                appName = appName,
                 vendor = MOZ_APP_VENDOR,
                 releaseChannel = MOZ_UPDATE_CHANNEL,
                 distributionId = distributionId,
@@ -139,6 +142,7 @@ class Analytics(
                         appChannel = MOZ_UPDATE_CHANNEL,
                         appVersion = MOZ_APP_VERSION,
                         appBuildId = MOZ_APP_BUILDID,
+                        appName = appName,
                         isUploadEnabled = settings.isTelemetryEnabled,
                         serverEndpoint = gleanServerEndpoint,
                     )
@@ -164,11 +168,11 @@ class Analytics(
         )
     }
 
-    val crashFactCollector: CrashFactCollector by lazyMonitored {
+    val crashFactCollector: CrashFactCollector by lazy {
         CrashFactCollector(crashReporter)
     }
 
-    val metricsStorage: MetricsStorage by lazyMonitored {
+    val metricsStorage: MetricsStorage by lazy {
         DefaultMetricsStorage(
             context = context,
             settings = settings,
@@ -176,7 +180,7 @@ class Analytics(
         )
     }
 
-    val metrics: MetricController by lazyMonitored {
+    val metrics: MetricController by lazy {
         MetricController.create(
             listOf(
                 GleanMetricsService(context),

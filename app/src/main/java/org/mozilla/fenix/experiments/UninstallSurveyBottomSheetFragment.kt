@@ -29,6 +29,7 @@ import org.mozilla.fenix.experiments.view.UninstallSurveyBottomSheet
 import org.mozilla.fenix.ext.openToBrowser
 import org.mozilla.fenix.ext.requireComponents
 import org.mozilla.fenix.intent.maybeTriggerDeviceUninstallPrompt
+import org.mozilla.fenix.messaging.FenixMessageSurfaces
 import org.mozilla.fenix.messaging.MicrosurveyMessageController
 import org.mozilla.fenix.microsurvey.ui.MicrosurveyBottomSheetFragmentArgs
 import org.mozilla.fenix.microsurvey.ui.ext.MicrosurveyUIData
@@ -55,7 +56,7 @@ class UninstallSurveyBottomSheetFragment : BottomSheetDialogFragment() {
 
     private var microsurveyUIData by mutableStateOf<MicrosurveyUIData?>(null)
 
-    private val closeBottomSheet = { findNavController().popBackStack() }
+    private val closeBottomSheet: () -> Unit = { findNavController().popBackStack() }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -74,7 +75,7 @@ class UninstallSurveyBottomSheetFragment : BottomSheetDialogFragment() {
                 closeBottomSheet()
                 return@launch
             }
-            microsurveyUIData = message.toMicrosurveyUIData()
+            microsurveyUIData = FenixMessageSurfaces.MICROSURVEY.decoder.decode(message)?.toMicrosurveyUIData()
         }
     }
 
