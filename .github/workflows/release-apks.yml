@@ -96,6 +96,13 @@ jobs:
           fi
           test -x "$android_sdk/emulator/emulator"
 
+          bundletool="$RUNNER_TEMP/bundletool.jar"
+          curl --fail --silent --show-error --location --retry 3 \
+            -o "$bundletool" \
+            https://github.com/google/bundletool/releases/download/1.18.3/bundletool-all-1.18.3.jar
+          test -s "$bundletool"
+          echo "ANDROID_BUNDLETOOL_PATH=$bundletool" >> "$GITHUB_ENV"
+
       - name: Configure the Android build
         shell: bash
         env:

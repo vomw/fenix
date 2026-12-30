@@ -46,8 +46,9 @@ The APK workflow is manual or tag-triggered (`v*`). It uses Java 21 and the
 Android SDK/build tools already present on `ubuntu-latest`. It installs the
 missing Android emulator package through the runner's existing `sdkmanager`,
 because this Firefox revision requires the emulator directory during
-configuration even for an APK-only build. Change this top-level value only when
-the source baseline requires it:
+configuration even for an APK-only build. It also downloads the source-pinned
+Bundletool JAR to the runner's temporary directory. Change this top-level value
+only when the source baseline requires it:
 
 ```yaml
 JAVA_VERSION: '21'
