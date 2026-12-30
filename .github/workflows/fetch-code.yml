@@ -32,8 +32,8 @@ jobs:
             --exclude='.git' --exclude='.github' \
             "$source_root/" "$GITHUB_WORKSPACE/"
           chmod +x gradlew mach
-          git update-index --chmod=+x gradlew mach
           git add -A
+          git update-index --chmod=+x --add gradlew mach
 
       - name: Commit and push changes
         run: |
