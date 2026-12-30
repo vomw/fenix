@@ -103,6 +103,14 @@ jobs:
           test -s "$bundletool"
           echo "ANDROID_BUNDLETOOL_PATH=$bundletool" >> "$GITHUB_ENV"
 
+      - name: Build the embedded UniFFI bindgen tool
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo build --locked --release -p toolchain-embedded-uniffi-bindgen
+          test -x target/release/embedded-uniffi-bindgen
+          echo "$GITHUB_WORKSPACE/target/release" >> "$GITHUB_PATH"
+
       - name: Configure the Android build
         shell: bash
         env:
