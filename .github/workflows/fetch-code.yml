@@ -24,7 +24,8 @@ jobs:
           git clone --depth 1 --filter=blob:none --sparse --no-checkout \
             https://github.com/mozilla-firefox/firefox.git "$source_root"
           git -C "$source_root" sparse-checkout set --no-cone \
-            /gradle/ /android-components/ /third_party/ \
+            /gradle/ /mobile/android/gradle/ \
+            /mobile/android/android-components/ /third_party/ \
             /mobile/android/fenix/ /gradlew /gradlew.bat \
             /build.gradle /settings.gradle /gradle.properties
           git -C "$source_root" checkout
@@ -35,6 +36,8 @@ jobs:
           rsync -a --delete \
             --exclude='.git' --exclude='.github' \
             "$source_root/" "$GITHUB_WORKSPACE/"
+          chmod +x gradlew
+          git update-index --chmod=+x gradlew
           git add -A
 
       - name: Commit and push changes

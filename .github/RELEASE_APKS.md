@@ -51,10 +51,11 @@ source baseline requires it:
 JAVA_VERSION: '21'
 ```
 
-The fetch workflow stores the root `gradlew`, root Gradle configuration,
-`gradle/`, `android-components/`, `third_party/`, and
-`mobile/android/fenix`. The build runs from `mobile/android/fenix` using the
-root wrapper at `../../../gradlew`.
+The fetch workflow stores the root `gradlew` and version catalog, the sibling
+`mobile/android/gradle/` and `mobile/android/android-components/` build
+directories, `third_party/`, and `mobile/android/fenix/`. These sibling paths
+are required by Fenix's Gradle settings. The build runs from
+`mobile/android/fenix` using the root wrapper at `../../../gradlew`.
 
 The workflow signs the ABI split APKs after Gradle builds them. This is needed
 because this checkout intentionally has no source-level user-keystore signing

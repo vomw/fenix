@@ -32,11 +32,29 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          test -x gradlew
-          test -d gradle
-          test -d android-components
-          test -d third_party
-          test -f mobile/android/fenix/settings.gradle
+          required_files=(
+            gradlew
+            gradle/libs.versions.toml
+            mobile/android/fenix/settings.gradle
+          )
+          required_directories=(
+            mobile/android/gradle
+            mobile/android/android-components
+            third_party
+          )
+          for path in "${required_files[@]}"; do
+            if [[ ! -f "$path" ]]; then
+              echo "Missing required file: $path" >&2
+              exit 1
+            fi
+          done
+          for path in "${required_directories[@]}"; do
+            if [[ ! -d "$path" ]]; then
+              echo "Missing required directory: $path" >&2
+              exit 1
+            fi
+          done
+          chmod +x gradlew
 
       - name: Restore the release keystore
         shell: bash
