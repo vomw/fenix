@@ -1,0 +1,14 @@
+{
+  "pins" : [
+    {
+      "identity" : "glean-swift",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/mozilla/glean-swift",
+      "state" : {
+        "revision" : "806129d397da5ecd917e899462f2a3c61c62dfa0",
+        "version" : "72.0.0"
+      }
+    }
+  ],
+  "version" : 2
+}

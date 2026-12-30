@@ -1,0 +1,48 @@
+From: Ryan VanderMeulen <rvandermeulen@mozilla.com>
+Date: Tue, 22 Dec 2026 19:53:06 -0500
+Subject: Bug 2095996 - Avoid newer libstdc++ symbols in abseil.
+
+check_binary_compat rejects these when the linker keeps them:
+- OStringStream's move operations, which we don't use, need GLIBCXX_3.4.21.
+- Floating-point std::to_chars needs GLIBCXX_3.4.29.
+
+Drop each part once the libstdc++ floor (STDCXX_MAX_VERSION in check_binary.py) reaches its version.
+---
+ abseil-cpp/absl/strings/internal/ostringstream.cc | 2 ++
+ abseil-cpp/absl/strings/numbers.cc                | 3 ++-
+ 2 files changed, 4 insertions(+), 1 deletion(-)
+
+diff --git a/abseil-cpp/absl/strings/internal/ostringstream.cc b/abseil-cpp/absl/strings/internal/ostringstream.cc
+index e848c15dfeb9..472660362528 100644
+--- a/abseil-cpp/absl/strings/internal/ostringstream.cc
++++ b/abseil-cpp/absl/strings/internal/ostringstream.cc
+@@ -31,6 +31,7 @@ namespace strings_internal {
+ OStringStream::OStringStream(std::string* str)
+     : std::ostream(&buf_), buf_(str) {}
+ 
++#ifndef __GLIBCXX__  // mozilla - needs GLIBCXX_3.4.21
+ OStringStream::OStringStream(OStringStream&& that)
+     : std::ostream(std::move(static_cast<std::ostream&>(that))),
+       buf_(that.buf_) {
+@@ -43,6 +44,7 @@ OStringStream& OStringStream::operator=(OStringStream&& that) {
+   rdbuf(&buf_);
+   return *this;
+ }
++#endif
+ 
+ OStringStream::~OStringStream() = default;
+ 
+diff --git a/abseil-cpp/absl/strings/numbers.cc b/abseil-cpp/absl/strings/numbers.cc
+index 8a17f1de3aa9..0f2a8de7a37a 100644
+--- a/abseil-cpp/absl/strings/numbers.cc
++++ b/abseil-cpp/absl/strings/numbers.cc
+@@ -419,7 +419,8 @@ static constexpr double kDoublePrecisionCheckMax =
+ // floating-point std::to_chars also requires macOS 13.3+ / iOS 16.3+ dylib
+ // support (tracked via _LIBCPP_AVAILABILITY_HAS_TO_CHARS_FLOATING_POINT in
+ // libc++ 16+ / Xcode 14.3+, and marked unavailable on Apple in libc++ 14-15).
+-#if defined(__cpp_lib_to_chars) && __cpp_lib_to_chars >= 201611L
++#if defined(__cpp_lib_to_chars) && __cpp_lib_to_chars >= 201611L && \
++    !defined(__GLIBCXX__)  // mozilla - needs GLIBCXX_3.4.29
+ #define ABSL_INTERNAL_HAVE_STD_TO_CHARS_FLOAT 1
+ #elif defined(_LIBCPP_VERSION) && _LIBCPP_VERSION >= 14000 &&       \
+     ((defined(_LIBCPP_AVAILABILITY_HAS_TO_CHARS_FLOATING_POINT) &&  \

@@ -1,0 +1,4 @@
+# ./mach python dom/media/webrtc/third_party_build/vendor-libwebrtc.py --from-local .moz-vendoring/abseil-cpp --commit mozpatches abseil-cpp
+abseil-cpp updated from .moz-vendoring/abseil-cpp commit mozpatches on 2026-12-23T00:48:54.481524+00:00.
+# base of lastest vendoring
+7fb53b547ae3
