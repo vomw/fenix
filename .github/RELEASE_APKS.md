@@ -48,8 +48,9 @@ missing Android emulator package through the runner's existing `sdkmanager`,
 because this Firefox revision requires the emulator directory during
 configuration even for an APK-only build. It also downloads the source-pinned
 Bundletool JAR to the runner's temporary directory and builds the in-tree
-`embedded-uniffi-bindgen` host tool from the locked Cargo workspace. Change this
-top-level value only when the source baseline requires it:
+`embedded-uniffi-bindgen` and `nimbus-fml` host tools from the locked Cargo
+workspace. Change this top-level value only when the source baseline requires
+it:
 
 ```yaml
 JAVA_VERSION: '25'

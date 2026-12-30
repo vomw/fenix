@@ -107,8 +107,11 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          cargo build --locked --release -p toolchain-embedded-uniffi-bindgen
+          cargo build --locked --release \
+            -p toolchain-embedded-uniffi-bindgen \
+            -p toolchain-nimbus-fml
           test -x target/release/embedded-uniffi-bindgen
+          test -x target/release/nimbus-fml
           echo "$GITHUB_WORKSPACE/target/release" >> "$GITHUB_PATH"
 
       - name: Configure the Android build
