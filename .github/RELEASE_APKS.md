@@ -37,24 +37,24 @@ signing, and is not uploaded as an artifact.
 
 ## Workflow configuration
 
-The workflow is manual or tag-triggered (`v*`). It uses Java 21 and the Android
-SDK/build tools already present on `ubuntu-latest`; it does not invoke
-`sdkmanager` or install SDK packages. Change these top-level environment values
-only when the source baseline requires it:
+Run **Fetch Firefox source required for Fenix builds** first. It synchronizes
+the complete sparse Firefox build tree into this repository and commits the
+result. The APK workflow then checks out this repository only; it does not
+clone or use a remote source repository.
+
+The APK workflow is manual or tag-triggered (`v*`). It uses Java 21 and the
+Android SDK/build tools already present on `ubuntu-latest`; it does not invoke
+`sdkmanager` or install SDK packages. Change this top-level value only when the
+source baseline requires it:
 
 ```yaml
-FIREFOX_SOURCE_REPOSITORY: mozilla-firefox/firefox
-FIREFOX_SOURCE_REF: main
 JAVA_VERSION: '21'
 ```
 
-This repository is an intentionally incomplete checkout of only
-`mobile/android/fenix`; it is not used as build input. The workflow clones a
-disposable sparse checkout of the complete Firefox source tree, including the
-root `gradlew`, root Gradle configuration, `gradle/`, `android-components/`,
-`third_party/`, and the upstream `mobile/android/fenix` source. The build runs
-from `mobile/android/fenix` using the root wrapper at `../../../gradlew`. The
-disposable tree is not committed or uploaded.
+The fetch workflow stores the root `gradlew`, root Gradle configuration,
+`gradle/`, `android-components/`, `third_party/`, and
+`mobile/android/fenix`. The build runs from `mobile/android/fenix` using the
+root wrapper at `../../../gradlew`.
 
 The workflow signs the ABI split APKs after Gradle builds them. This is needed
 because this checkout intentionally has no source-level user-keystore signing
