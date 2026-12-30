@@ -79,7 +79,6 @@ jobs:
         env:
           MOZILLA_OFFICIAL: '1'
           MOZ_AUTOMATION: '1'
-          MOZ_INCLUDE_SOURCE_INFO: '0'
         run: |
           set -euo pipefail
           mozconfig="$RUNNER_TEMP/fenix-release.mozconfig"
@@ -99,7 +98,6 @@ jobs:
         env:
           MOZILLA_OFFICIAL: '1'
           MOZ_AUTOMATION: '1'
-          MOZ_INCLUDE_SOURCE_INFO: '0'
         run: |
           set -euo pipefail
           export MOZ_BUILD_DATE="$(date -u +%Y%m%d%H%M%S)"
