@@ -57,7 +57,9 @@ read Mozilla build configuration, and Mach requires the Firefox `build/`,
 `python/`, `testing/`, and `third_party/` modules in addition to
 `mobile/android/gradle/`, `mobile/android/android-components/`, and
 `mobile/android/fenix/`. The build runs from `mobile/android/fenix` using the
-root wrapper at `../../../gradlew`.
+root `mach` command. Before Gradle runs, the APK workflow creates a temporary
+Android artifact-build mozconfig and runs `./mach configure`, which generates
+the required `config.status.json` object-directory configuration.
 
 The workflow signs the ABI split APKs after Gradle builds them. This is needed
 because this checkout intentionally has no source-level user-keystore signing

@@ -74,8 +74,28 @@ jobs:
           printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/release.keystore"
           test -s "$RUNNER_TEMP/release.keystore"
 
+      - name: Configure the Android build
+        shell: bash
+        env:
+          MOZILLA_OFFICIAL: '1'
+          MOZ_AUTOMATION: '1'
+          MOZ_INCLUDE_SOURCE_INFO: '0'
+        run: |
+          set -euo pipefail
+          mozconfig="$RUNNER_TEMP/fenix-release.mozconfig"
+          cat > "$mozconfig" <<EOF
+          ac_add_options --enable-project=mobile/android
+          ac_add_options --target=aarch64-linux-android
+          ac_add_options --enable-update-channel=release
+          ac_add_options --enable-official-branding
+          ac_add_options --enable-artifact-builds
+          ac_add_options --with-gradle=$GITHUB_WORKSPACE/gradlew
+          export MOZILLA_OFFICIAL=1
+          EOF
+          echo "MOZCONFIG=$mozconfig" >> "$GITHUB_ENV"
+          ./mach configure
+
       - name: Build the release ABI splits
-        working-directory: mobile/android/fenix
         env:
           MOZILLA_OFFICIAL: '1'
           MOZ_AUTOMATION: '1'
@@ -83,7 +103,8 @@ jobs:
         run: |
           set -euo pipefail
           export MOZ_BUILD_DATE="$(date -u +%Y%m%d%H%M%S)"
-          ../../../gradlew --no-daemon --stacktrace :app:assembleRelease -PdisableDebugSigning
+          ./mach gradle --no-daemon --stacktrace \
+            -p mobile/android/fenix :app:assembleRelease -PdisableDebugSigning
 
       - name: Align, sign, and name each ABI APK
         working-directory: mobile/android/fenix
