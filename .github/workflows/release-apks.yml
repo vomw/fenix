@@ -15,7 +15,17 @@ env:
 jobs:
   build-release-apks:
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - abi: armeabi-v7a
+            target: arm-linux-androideabi
+          - abi: arm64-v8a
+            target: aarch64-linux-android
+          - abi: x86_64
+            target: x86_64-linux-android
 
     steps:
       - name: Check out the complete Firefox build tree
@@ -103,6 +113,19 @@ jobs:
           test -s "$bundletool"
           echo "ANDROID_BUNDLETOOL_PATH=$bundletool" >> "$GITHUB_ENV"
 
+      - name: Prepare the Firefox-required Android NDK
+        shell: bash
+        run: |
+          set -euo pipefail
+          ndk_root="$RUNNER_TEMP/android-ndk-r30"
+          ndk_archive="$RUNNER_TEMP/android-ndk-r30-linux.zip"
+          curl --fail --silent --show-error --location --retry 3 \
+            -o "$ndk_archive" \
+            https://dl.google.com/android/repository/android-ndk-r30-linux.zip
+          unzip -q "$ndk_archive" -d "$RUNNER_TEMP"
+          test -x "$ndk_root/toolchains/llvm/prebuilt/linux-x86_64/bin/clang"
+          echo "ANDROID_NDK_PATH=$ndk_root" >> "$GITHUB_ENV"
+
       - name: Build the embedded UniFFI bindgen tool
         shell: bash
         run: |
@@ -126,18 +149,30 @@ jobs:
           mozconfig="$RUNNER_TEMP/fenix-release.mozconfig"
           cat > "$mozconfig" <<EOF
           ac_add_options --enable-project=mobile/android
-          ac_add_options --target=aarch64-linux-android
+          ac_add_options --target=${{ matrix.target }}
           ac_add_options --with-android-sdk=$android_sdk
+          ac_add_options --with-android-ndk=$ANDROID_NDK_PATH
           ac_add_options --enable-update-channel=release
           ac_add_options --enable-official-branding
-          ac_add_options --enable-artifact-builds
           ac_add_options --with-gradle=$GITHUB_WORKSPACE/gradlew
           ac_add_options --with-java-bin-path=$JAVA_HOME/bin
           export MOZILLA_OFFICIAL=1
           EOF
           export MOZCONFIG="$mozconfig"
+          export MOZ_BUILD_DATE="$(date -u +%Y%m%d%H%M%S)"
+          echo "MOZ_BUILD_DATE=$MOZ_BUILD_DATE" >> "$GITHUB_ENV"
           echo "MOZCONFIG=$mozconfig" >> "$GITHUB_ENV"
           ./mach configure
+
+      - name: Build and publish local GeckoView
+        env:
+          MOZILLA_OFFICIAL: '1'
+          MOZ_AUTOMATION: '1'
+        run: |
+          set -euo pipefail
+          ./mach build
+          ./mach package
+          ./mach android archive-geckoview
 
       - name: Build the release ABI splits
         env:
@@ -145,7 +180,6 @@ jobs:
           MOZ_AUTOMATION: '1'
         run: |
           set -euo pipefail
-          export MOZ_BUILD_DATE="$(date -u +%Y%m%d%H%M%S)"
           ./mach gradle --no-daemon --stacktrace \
             -p mobile/android/fenix :app:assembleRelease -PdisableDebugSigning
 
@@ -172,58 +206,35 @@ jobs:
           output_dir="$RUNNER_TEMP/release-apks"
           mkdir -p "$output_dir"
           shopt -s nullglob
-          declare -A abi_files=(
-            [armeabi-v7a]="app/build/outputs/apk/release/app-release-armeabi-v7a.apk"
-            [arm64-v8a]="app/build/outputs/apk/release/app-release-arm64-v8a.apk"
-            [x86_64]="app/build/outputs/apk/release/app-release-x86_64.apk"
-          )
+          abi="${{ matrix.abi }}"
+          input="app/build/outputs/apk/release/app-release-${abi}.apk"
+          test -f "$input" || { echo "Missing $abi APK: $input" >&2; exit 1; }
 
-          for abi in armeabi-v7a arm64-v8a x86_64; do
-            input="${abi_files[$abi]}"
-            test -f "$input" || { echo "Missing $abi APK: $input" >&2; exit 1; }
+          package_line="$($aapt dump badging "$input" | sed -n 's/^package: //p' | head -n 1)"
+          app_id="$(sed -n "s/.*name='\([^']*\)'.*/\1/p" <<< "$package_line")"
+          version_name="$(sed -n "s/.*versionName='\([^']*\)'.*/\1/p" <<< "$package_line")"
+          version_code="$(sed -n "s/.*versionCode='\([^']*\)'.*/\1/p" <<< "$package_line")"
+          test -n "$app_id" -a -n "$version_name" -a -n "$version_code"
 
-            package_line="$($aapt dump badging "$input" | sed -n 's/^package: //p' | head -n 1)"
-            app_id="$(sed -n "s/.*name='\([^']*\)'.*/\1/p" <<< "$package_line")"
-            version_name="$(sed -n "s/.*versionName='\([^']*\)'.*/\1/p" <<< "$package_line")"
-            version_code="$(sed -n "s/.*versionCode='\([^']*\)'.*/\1/p" <<< "$package_line")"
-            test -n "$app_id" -a -n "$version_name" -a -n "$version_code"
-
-            safe_version_name="${version_name//[^A-Za-z0-9._-]/_}"
-            base_name="${app_id}-${safe_version_name}-${version_code}-${abi}"
-            aligned="$RUNNER_TEMP/${base_name}-aligned.apk"
-            signed="$output_dir/${base_name}.apk"
-            "$zipalign" -p -f 4 "$input" "$aligned"
-            "$apksigner" sign --ks "$RUNNER_TEMP/release.keystore" \
-              --ks-key-alias "$ANDROID_KEY_ALIAS" \
-              --ks-pass "pass:$ANDROID_KEYSTORE_PASSWORD" \
-              --key-pass "pass:$ANDROID_KEY_PASSWORD" \
-              --out "$signed" "$aligned"
-            "$apksigner" verify --verbose "$signed"
-          done
+          safe_version_name="${version_name//[^A-Za-z0-9._-]/_}"
+          base_name="${app_id}-${safe_version_name}-${version_code}-${abi}"
+          aligned="$RUNNER_TEMP/${base_name}-aligned.apk"
+          signed="$output_dir/${base_name}.apk"
+          "$zipalign" -p -f 4 "$input" "$aligned"
+          "$apksigner" sign --ks "$RUNNER_TEMP/release.keystore" \
+            --ks-key-alias "$ANDROID_KEY_ALIAS" \
+            --ks-pass "pass:$ANDROID_KEYSTORE_PASSWORD" \
+            --key-pass "pass:$ANDROID_KEY_PASSWORD" \
+            --out "$signed" "$aligned"
+          "$apksigner" verify --verbose "$signed"
           rm -f "$RUNNER_TEMP/release.keystore"
           find "$output_dir" -maxdepth 1 -type f -name '*.apk' -print
           echo "APK_OUTPUT_DIR=$output_dir" >> "$GITHUB_ENV"
 
-      - name: Upload armeabi-v7a APK
+      - name: Upload ABI APK
         uses: actions/upload-artifact@v4
         with:
-          name: release-apk-armeabi-v7a
-          path: ${{ env.APK_OUTPUT_DIR }}/*-armeabi-v7a.apk
-          if-no-files-found: error
-          retention-days: 14
-
-      - name: Upload arm64-v8a APK
-        uses: actions/upload-artifact@v4
-        with:
-          name: release-apk-arm64-v8a
-          path: ${{ env.APK_OUTPUT_DIR }}/*-arm64-v8a.apk
-          if-no-files-found: error
-          retention-days: 14
-
-      - name: Upload x86_64 APK
-        uses: actions/upload-artifact@v4
-        with:
-          name: release-apk-x86_64
-          path: ${{ env.APK_OUTPUT_DIR }}/*-x86_64.apk
+          name: release-apk-${{ matrix.abi }}
+          path: ${{ env.APK_OUTPUT_DIR }}/*-${{ matrix.abi }}.apk
           if-no-files-found: error
           retention-days: 14

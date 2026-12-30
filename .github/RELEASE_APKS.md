@@ -67,10 +67,16 @@ read Mozilla build configuration, and Mach requires the Firefox `build/`,
 `python/`, `testing/`, and `third_party/` modules in addition to
 `mobile/android/gradle/`, `mobile/android/android-components/`, and
 `mobile/android/fenix/`. The build runs from `mobile/android/fenix` using the
-root `mach` command. Before Gradle runs, the APK workflow creates a temporary
-Android artifact-build mozconfig and runs `./mach configure`, which generates
-the required `config.status.json` object-directory configuration.
+root `mach` command. Before the Firefox build runs, the APK workflow creates a
+temporary Android mozconfig and runs `./mach configure`, which generates the
+required `config.status.json` object-directory configuration.
 
-The workflow signs the ABI split APKs after Gradle builds them. This is needed
+Each matrix job targets one ABI and builds its native GeckoView artifact from
+the checked-out Firefox tree. The job uses Android NDK r30, runs `mach build`,
+publishes GeckoView into the local object-directory Maven repository, and then
+assembles the matching Fenix ABI split. This avoids resolving an unpublished
+timestamped GeckoView artifact from Mozilla's Maven repository.
+
+The workflow signs the ABI split APK after Gradle builds it. This is needed
 because this checkout intentionally has no source-level user-keystore signing
 configuration; no files outside `.github` are changed.
