@@ -1,0 +1,19 @@
+# Gecko typelibs
+
+This directory contains generated TypeScript declarations for types and components
+exposed to js on the Gecko platform. The files are generated
+from various sources in the tree using tools/ts/build_*.js scripts.
+
+If you're modifying some of the interfaces or other source files, the
+``typescript-typelibs`` linter fails until the typelibs are updated. To update the
+typelibs, run:
+
+    mach ts update
+
+This will update the typelibs inside your source tree, and you should commit
+them alongside your changes.
+
+If there's an error with the process, please file a bug in the
+Developer Infrastructure::Linting and Formatting: JavaScript component.
+
+https://bugzilla.mozilla.org/enter_bug.cgi?product=Developer+Infrastructure&component=Linting+and+Formatting%3A+JavaScript

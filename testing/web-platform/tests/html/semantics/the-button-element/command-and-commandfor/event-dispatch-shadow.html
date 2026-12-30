@@ -1,0 +1,72 @@
+<!doctype html>
+<meta charset="utf-8" />
+<meta name="author" title="Keith Cirkel" href="mailto:wpt@keithcirkel.co.uk" />
+<link rel="help" href="https://open-ui.org/components/invokers.explainer/" />
+<script src="/resources/testharness.js"></script>
+<script src="/resources/testharnessreport.js"></script>
+<script src="resources/invoker-utils.js"></script>
+<body>
+<script>
+  test(function (t) {
+    const host = document.createElement("div");
+    document.body.append(host);
+    t.add_cleanup(() => host.remove());
+    const shadow = host.attachShadow({ mode: "open" });
+    const button = shadow.appendChild(document.createElement("button"));
+    const invokee = host.appendChild(document.createElement("div"));
+    button.commandForElement = invokee;
+    button.command = '--test-command';
+    let event = null;
+    let eventTarget = null;
+    let eventSource = null;
+    invokee.addEventListener(
+      "command",
+      (e) => {
+        event = e;
+        eventTarget = e.target;
+        eventSource = e.source;
+      },
+      { once: true },
+    );
+    button.click();
+    assert_true(event instanceof CommandEvent);
+    assert_equals(event.composed, true, "composed is true since source is non-null");
+    assert_equals(eventTarget, invokee, "target is invokee");
+    assert_equals(eventSource, host, "source is host");
+  }, "cross shadow CommandEvent retargets source to host element");
+
+  test(function (t) {
+    const outerHost = document.createElement("div");
+    document.body.append(outerHost);
+    t.add_cleanup(() => outerHost.remove());
+    const outerShadow = outerHost.attachShadow({ mode: "closed" });
+    const innerHost = outerShadow.appendChild(document.createElement("div"));
+    const innerShadow = innerHost.attachShadow({ mode: "closed" });
+    const button = innerShadow.appendChild(document.createElement("button"));
+    const invokee = document.createElement("div");
+    document.body.append(invokee);
+    t.add_cleanup(() => invokee.remove());
+
+    button.commandForElement = invokee;
+    button.command = "--test-detached-command";
+    let event = null;
+    let sourceAfterRemove = null;
+    invokee.addEventListener(
+      "command",
+      (e) => {
+        event = e;
+        button.remove();
+        innerHost.remove();
+        sourceAfterRemove = e.source;
+      },
+      { once: true },
+    );
+    button.click();
+    assert_true(event instanceof CommandEvent);
+    assert_equals(sourceAfterRemove, outerHost,
+      "source should stay outerHost inside listener after detaching button and innerHost");
+    assert_equals(event.source, outerHost,
+      "source should stay outerHost after dispatch once detached");
+  }, "CommandEvent.source stays retargeted after detaching source from nested closed shadow roots");
+</script>
+</body>

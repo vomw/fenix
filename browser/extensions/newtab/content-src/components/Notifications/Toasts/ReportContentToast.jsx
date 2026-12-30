@@ -1,0 +1,20 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this file,
+ * You can obtain one at http://mozilla.org/MPL/2.0/. */
+
+import React from "react";
+
+function ReportContentToast({ onDismissClick, onAnimationEnd }) {
+  return (
+    <moz-message-bar
+      type="success"
+      class="notification-feed-item newtab-toast-success"
+      dismissable={true}
+      data-l10n-id="newtab-toast-thanks-for-reporting"
+      {...{ "onmessage-bar:user-dismissed": onDismissClick }}
+      onAnimationEnd={onAnimationEnd}
+    ></moz-message-bar>
+  );
+}
+
+export { ReportContentToast };

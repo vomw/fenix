@@ -1,0 +1,23 @@
+autospider.py is intended both as the harness for running automation builds, as
+well as a way to easily reproduce automation builds on a developer workstation.
+Some brave souls also use it as the basis for doing their normal local builds.
+
+Basic usage:
+
+  ./js/src/devtools/automation/autospider.py plain
+
+The script may be run from any directory. This will configure and build the
+source, then run a series of tests. See the --help message for many different
+ways of suppressing various actions or changing the output.
+
+The different possible build+test configurations are controlled mostly by JSON
+files in a variants/ directory (eg there is a .../variants/plain file for the
+above command).
+
+In automation, the linux64 shell and jsapi-tests binaries are configured with
+--enable-js-minidumps, which compiles in a crash handler: set $JS_MINIDUMP_DIR
+to write a minidump into that directory on crashing. autospider.py will use
+that to output readable stack traces at the end of the run.
+
+To get the same locally, add --enable-js-minidumps to your mozconfig and set
+JS_MINIDUMP_DIR when running tests.

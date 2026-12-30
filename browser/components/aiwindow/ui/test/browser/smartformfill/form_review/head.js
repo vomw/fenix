@@ -1,0 +1,568 @@
+/* Any copyright is dedicated to the Public Domain.
+ * http://creativecommons.org/publicdomain/zero/1.0/ */
+
+"use strict";
+
+/* import-globals-from ../head.js */
+Services.scriptloader.loadSubScript(
+  "chrome://mochitests/content/browser/browser/components/aiwindow/ui/test/browser/smartformfill/head.js",
+  this
+);
+
+const { FORM_REVIEW_ERRORS, FORM_REVIEW_STATES } = ChromeUtils.importESModule(
+  "chrome://browser/content/aiwindow/modules/SmartFormFillConstants.mjs"
+);
+
+useSidebarStarters();
+
+/**
+ * @typedef {AIWindowTestPage} FormReviewTestContext The page a review test
+ *   runs in, whose `engine` is its mock engine.
+ */
+
+/**
+ * @typedef {object} FormReviewModelRequest
+ * @property {{response_format: {json_schema: {name: string}}}}
+ *   inferenceParams - Structured-response configuration for the request.
+ * @property {Array<{role: string, content: *}>} args - Messages sent to the
+ *   model.
+ */
+
+/**
+ * @typedef {object} FormReviewFieldRequestData
+ * @property {Array<{id: string, inputType: string}>} fields - Detected form
+ *   fields included in a classification or value-generation request.
+ */
+
+/**
+ * @typedef {object} FormReviewTabsRequestData
+ * @property {Array<{id: string, url: string}>} tabs - Open tabs included in a
+ *   relevant-tabs request.
+ */
+
+/**
+ * @typedef {object} FormReviewSnapshot
+ * @property {string} state - Current form review state.
+ * @property {string|null} errorType - Current error result, if any.
+ * @property {number|null} filledFieldCount - Number of fields filled, if known.
+ * @property {Array<object>} fields - Fields currently held by the component.
+ * @property {string[]} l10nIds - Localization IDs rendered by the component.
+ * @property {boolean|null} fillButtonDisabled - Fill button state, if rendered.
+ */
+
+/**
+ * @typedef {object} FormReviewInputSnapshot
+ * @property {string} label - Label displayed for the input.
+ * @property {string} value - Current editable input value.
+ */
+
+/**
+ * @typedef {object} FormReviewGeneratedFieldInput
+ * @property {string} action - Model-selected action for the field.
+ * @property {string} value - Value generated for the field.
+ * @property {string} confidence - Model confidence in the generated value.
+ */
+
+/**
+ * Responds to a field-classification or relevant-tabs model request.
+ *
+ * @param {string} schemaName - Schema identifying the metadata request.
+ * @param {FormReviewFieldRequestData|FormReviewTabsRequestData} requestData -
+ *   Parsed request data.
+ * @param {(response: string) => void} respond - Resolves the model request.
+ * @returns {void}
+ */
+function respondToFormReviewMetadataRequest(schemaName, requestData, respond) {
+  switch (schemaName) {
+    case FIELD_CLASSIFICATION_SCHEMA:
+      respond(
+        JSON.stringify({
+          fields: requestData.fields.map(field => ({
+            id: field.id,
+            type: field.inputType,
+            confidence: "high",
+          })),
+        })
+      );
+      return;
+
+    case RELEVANT_TABS_SCHEMA: {
+      const sourceToken = new UrlTokenizer().encodeToken(SOURCE_URL);
+      const source = requestData.tabs.find(tab => tab.url === sourceToken);
+      respond(
+        JSON.stringify({
+          selectedTabs: source
+            ? [
+                {
+                  id: source.id,
+                  relevance: "high",
+                  reason: "Test source",
+                },
+              ]
+            : [],
+        })
+      );
+      return;
+    }
+  }
+
+  throw new Error(`Unexpected Smart Form Fill metadata schema: ${schemaName}`);
+}
+
+/**
+ * Captures the next request for a schema, resolving intervening metadata
+ * requests required by the production flow.
+ *
+ * @param {MockEngineManager} engine - Manager used to capture the
+ *   request.
+ * @param {string} expectedSchema - Schema of the request to return.
+ * @returns {Promise<{request: FormReviewModelRequest, respond: (response: string) => void}>}
+ *   Captured request and its response callback.
+ */
+async function captureFormReviewRequest(engine, expectedSchema) {
+  while (true) {
+    const captured = await engine.captureRequest({
+      purpose: SMART_FORM_FILL_MODEL_PURPOSE,
+    });
+    const schemaName = getModelRequestSchema(captured.request);
+
+    if (schemaName === expectedSchema) {
+      return captured;
+    }
+
+    if (
+      schemaName !== FIELD_CLASSIFICATION_SCHEMA &&
+      schemaName !== RELEVANT_TABS_SCHEMA
+    ) {
+      throw new Error(
+        `Expected Smart Form Fill schema ${expectedSchema}, got ${schemaName}`
+      );
+    }
+
+    respondToFormReviewMetadataRequest(
+      schemaName,
+      getModelRequestData(captured.request),
+      captured.respond
+    );
+  }
+}
+
+/**
+ * Opens a foreground tab and waits for the open tab list to have caught up
+ * with it.
+ *
+ * The list reports an open in batches, the last of which trails the tab's
+ * title. A batch that lands later takes the source editor away the way a tab
+ * the user opened would, so every tab a test opens is waited out up to that
+ * last batch.
+ *
+ * @param {Window} win - AI Window to open the tab in.
+ * @param {string} url - Page to open.
+ * @returns {Promise<MozTabbrowserTab>} The opened tab.
+ */
+async function openTabAndWaitForTabList(win, url) {
+  const tabListUpdated = waitForTabChange("TabAttrModified");
+  const tab = await BrowserTestUtils.openNewForegroundTab(win.gBrowser, url);
+  await tabListUpdated;
+
+  return tab;
+}
+
+/**
+ * Gives each test in the enclosing `describe` a source tab and form tab ready
+ * for a review test in a shared AI Window, and a mocked engine. Restores mocks
+ * and the original region after the test.
+ *
+ * @param {string} [formUrl] - Test form to open.
+ * @returns {FormReviewTestContext} The running test's context.
+ */
+function useFormReviewTest(formUrl = FORM_URL) {
+  useHomeRegion("US");
+
+  beforeEach(() => {
+    _setRemoteClientForTesting({
+      get: async () => [
+        ...MOCK_RS_RECORDS,
+        ...SMART_FORM_FILL_REMOTE_SETTINGS_RECORDS,
+      ],
+    });
+  });
+
+  afterEach(() => {
+    _setRemoteClientForTesting({
+      get: async () => MOCK_RS_RECORDS,
+    });
+  });
+
+  useFilePrefs([
+    [SMART_FORM_FILL_PREF, true],
+    // The test forms are smaller than the minimum the feature ships with.
+    [MIN_FORM_FIELDS_PREF, 1],
+  ]);
+  const page = useSharedAIWindow({ engine: true, blankTab: true });
+
+  beforeEach(async () => {
+    await openTabAndWaitForTabList(page.win, SOURCE_URL);
+    await openTabAndWaitForTabList(page.win, formUrl);
+
+    const sidebarBrowser = await waitForChange(
+      page.win.document.documentElement,
+      () => page.win.document.getElementById("ai-window-browser"),
+      "The Smart Window sidebar"
+    );
+
+    await getAichatBrowser(sidebarBrowser);
+  });
+
+  return page;
+}
+
+/**
+ * Waits for an element in the review component to receive focus.
+ *
+ * @param {MozBrowser} reviewBrowser - Browser hosting the review component.
+ * @param {string} selector - Selector for the expected focused element.
+ * @returns {Promise<void>}
+ */
+async function waitForFormReviewFocus(reviewBrowser, selector) {
+  await SpecialPowers.spawn(reviewBrowser, [selector], async expected => {
+    const review = Cu.waiveXrays(
+      content.document.querySelector("ai-sff-form-review")
+    );
+
+    const hasFocus = () => review.renderRoot.activeElement?.matches(expected);
+    if (!hasFocus()) {
+      await ContentTaskUtils.waitForEvent(
+        Cu.unwaiveXrays(review.renderRoot),
+        "focusin",
+        false,
+        hasFocus
+      );
+    }
+  });
+}
+
+/**
+ * Presses Tab and waits for the expected review element to receive focus.
+ *
+ * @param {MozBrowser} reviewBrowser - Browser hosting the review component.
+ * @param {string} selector - Selector for the expected focused element.
+ * @returns {Promise<void>}
+ */
+async function tabToFormReviewElement(reviewBrowser, selector) {
+  await BrowserTestUtils.synthesizeKey("KEY_Tab", {}, reviewBrowser);
+  await waitForFormReviewFocus(reviewBrowser, selector);
+}
+
+/**
+ * Reads the observable state rendered by the review component.
+ *
+ * @param {MozBrowser} reviewBrowser - Browser hosting the review component.
+ * @returns {Promise<FormReviewSnapshot>} Component state snapshot.
+ */
+async function getFormReviewSnapshot(reviewBrowser) {
+  return SpecialPowers.spawn(reviewBrowser, [], async () => {
+    const review = Cu.waiveXrays(
+      content.document.querySelector("ai-sff-form-review")
+    );
+    await review.updateComplete;
+
+    return {
+      state: review.state,
+      errorType: review.errorType,
+      filledFieldCount: review.filledFieldCount,
+      fields: review.fields.map(field => ({ ...field })),
+      l10nIds: [...review.renderRoot.querySelectorAll("[data-l10n-id]")].map(
+        element => element.getAttribute("data-l10n-id")
+      ),
+      fillButtonDisabled:
+        review.renderRoot.querySelector(
+          'moz-button[data-l10n-id="ai-smart-form-fill-fill-form-button"]'
+        )?.disabled ?? null,
+    };
+  });
+}
+
+/**
+ * Activates a rendered review button through synthesized user input.
+ *
+ * @param {MozBrowser} reviewBrowser - Browser hosting the review component.
+ * @param {string} l10nId - Localization ID identifying the button.
+ * @returns {Promise<void>}
+ */
+async function activateFormReviewButton(reviewBrowser, l10nId) {
+  const { x, y } = await SpecialPowers.spawn(
+    reviewBrowser,
+    [l10nId],
+    async id => {
+      const review = Cu.waiveXrays(
+        content.document.querySelector("ai-sff-form-review")
+      );
+      await review.updateComplete;
+
+      const button = review.renderRoot.querySelector(
+        `moz-button[data-l10n-id="${id}"]`
+      );
+      if (!button) {
+        throw new Error(`Could not find form review button "${id}"`);
+      }
+
+      await ContentTaskUtils.waitForMutationCondition(
+        Cu.unwaiveXrays(button),
+        { attributes: true, attributeFilter: ["disabled"] },
+        () => !button.disabled
+      );
+
+      const rect = button.buttonEl.getBoundingClientRect();
+      return {
+        x: rect.left + rect.width / 2,
+        y: rect.top + rect.height / 2,
+      };
+    }
+  );
+
+  await BrowserTestUtils.synthesizeMouseAtPoint(x, y, {}, reviewBrowser);
+}
+
+/**
+ * Constrains the review field list so a generated field requires scrolling.
+ *
+ * @param {MozBrowser} reviewBrowser - Browser hosting the review component.
+ * @returns {Promise<void>}
+ */
+async function makeFormReviewFieldsScrollable(reviewBrowser) {
+  await SpecialPowers.spawn(reviewBrowser, [], async () => {
+    const review = Cu.waiveXrays(
+      content.document.querySelector("ai-sff-form-review")
+    );
+    await review.updateComplete;
+
+    const stylesheet = new content.CSSStyleSheet();
+    stylesheet.replaceSync(".form-review-fields { max-height: 1px; }");
+    Cu.waiveXrays(review.renderRoot).adoptedStyleSheets =
+      content.Array.of(stylesheet);
+  });
+}
+
+/**
+ * Scrolls the review field list to its maximum scroll position.
+ *
+ * @param {MozBrowser} reviewBrowser - Browser hosting the review component.
+ * @returns {Promise<void>}
+ */
+async function scrollFormReviewFieldsToBottom(reviewBrowser) {
+  await SpecialPowers.spawn(reviewBrowser, [], async () => {
+    const review = Cu.waiveXrays(
+      content.document.querySelector("ai-sff-form-review")
+    );
+    await review.updateComplete;
+
+    const fields = review.renderRoot.querySelector(".form-review-fields");
+    if (!fields) {
+      throw new Error("Could not find form review fields");
+    }
+
+    const atBottom = () =>
+      fields.scrollHeight - fields.scrollTop - fields.clientHeight <= 1;
+    if (!atBottom()) {
+      const scrolled = ContentTaskUtils.waitForEvent(
+        Cu.unwaiveXrays(fields),
+        "scroll",
+        false,
+        atBottom
+      );
+      fields.scrollTop = fields.scrollHeight;
+      await scrolled;
+    }
+    await review.updateComplete;
+  });
+}
+
+/**
+ * Reads the labels and values of the editable review inputs.
+ *
+ * @param {MozBrowser} reviewBrowser - Browser hosting the review component.
+ * @returns {Promise<FormReviewInputSnapshot[]>} Rendered input snapshots.
+ */
+async function getFormReviewInputs(reviewBrowser) {
+  return SpecialPowers.spawn(reviewBrowser, [], async () => {
+    const review = Cu.waiveXrays(
+      content.document.querySelector("ai-sff-form-review")
+    );
+    await review.updateComplete;
+
+    return [...review.renderRoot.querySelectorAll("moz-input-text")].map(
+      input => ({
+        label: input.label,
+        value: input.value,
+      })
+    );
+  });
+}
+
+/**
+ * Replaces an editable review input's value through synthesized user input.
+ *
+ * @param {MozBrowser} reviewBrowser - Browser hosting the review component.
+ * @param {number} index - Index of the input to edit.
+ * @param {string} value - Replacement value to enter.
+ * @returns {Promise<void>}
+ */
+async function editFormReviewInput(reviewBrowser, index, value) {
+  await SpecialPowers.spawn(
+    reviewBrowser,
+    [index, value],
+    async (inputIndex, inputValue) => {
+      const review = Cu.waiveXrays(
+        content.document.querySelector("ai-sff-form-review")
+      );
+      await review.updateComplete;
+
+      const inputs = review.renderRoot.querySelectorAll("moz-input-text");
+      const input = inputs[inputIndex];
+      if (!input) {
+        throw new Error(`Could not find form review input ${inputIndex}`);
+      }
+
+      EventUtils.synthesizeMouseAtCenter(input.inputEl, {}, content);
+      EventUtils.synthesizeKey("a", { accelKey: true }, content);
+      EventUtils.synthesizeKey("KEY_Backspace", {}, content);
+
+      if (inputValue) {
+        await EventUtils.sendString(inputValue, content);
+      }
+
+      await review.updateComplete;
+    }
+  );
+}
+
+/**
+ * Reads a field value from the form content process.
+ *
+ * @param {MozBrowser} browser - Browser containing the form.
+ * @param {string} selector - Selector for the field to read.
+ * @returns {Promise<string>} Current field value.
+ */
+function getFormFieldValue(browser, selector) {
+  return SpecialPowers.spawn(
+    browser,
+    [selector],
+    fieldSelector => content.document.querySelector(fieldSelector).value
+  );
+}
+
+/**
+ * Enters a value into a form field through synthesized user input.
+ *
+ * @param {MozBrowser} browser - Browser containing the form.
+ * @param {string} selector - Selector for the field to edit.
+ * @param {string} value - Value to enter.
+ * @returns {Promise<void>}
+ */
+async function typeInFormField(browser, selector, value) {
+  await SpecialPowers.spawn(
+    browser,
+    [selector, value],
+    async (fieldSelector, fieldValue) => {
+      const field = content.document.querySelector(fieldSelector);
+      field.focus();
+      await EventUtils.sendString(fieldValue, content);
+    }
+  );
+}
+
+/**
+ * Opens the review dialog through the Smart Form Fill autocomplete action.
+ *
+ * @param {FormReviewTestContext} context - Initialized test context.
+ * @param {string} [selector] - Field that opens the review.
+ * @returns {Promise<{dialog: SubDialog, reviewBrowser: MozBrowser}>} Open
+ *   dialog and its isolated review browser.
+ */
+async function openFormReview(context, selector = "#email") {
+  const { browser, row } = await openAutocomplete(
+    context.win,
+    selector,
+    context.engine,
+    { selectedSourceUrl: SOURCE_URL }
+  );
+  const dialogManager = context.win.gBrowser
+    .getTabDialogBox(browser)
+    .getTabDialogManager();
+  const dialogOpened = waitForFormFillDialog(
+    dialogManager,
+    "#form-review-browser"
+  );
+
+  const selectedRow = await pointerSelectSmartFormFillRow(
+    context.win,
+    row.closest("panel")
+  );
+  EventUtils.synthesizeMouseAtCenter(selectedRow, {}, context.win);
+
+  const dialog = await dialogOpened;
+
+  const dialogWindow = dialog._frame.contentWindow;
+  const reviewBrowser = dialogWindow.document.querySelector(
+    "#form-review-browser"
+  );
+
+  Assert.ok(reviewBrowser, "The isolated form review browser should exist");
+  Assert.equal(
+    reviewBrowser.currentURI.spec,
+    "about:smartformfillreview",
+    "The isolated browser should contain the form review document"
+  );
+
+  await waitForFormReviewState(reviewBrowser, FORM_REVIEW_STATES.PROGRESS);
+
+  return { dialog, reviewBrowser };
+}
+
+/**
+ * Waits for a specific review dialog to close.
+ *
+ * @param {Window} win - AI Window containing the dialog.
+ * @param {SubDialog} dialog - Dialog expected to close.
+ * @returns {Promise<Event>} Dialog close event.
+ */
+function waitForFormReviewClose(win, dialog) {
+  return BrowserTestUtils.waitForEvent(
+    win.document,
+    "dialogclose",
+    false,
+    event => event.detail.dialog === dialog
+  );
+}
+
+/**
+ * Responds to value generation using fields supplied by the test.
+ *
+ * @param {MockEngineManager} engine - Manager used to capture the
+ *   value-generation request.
+ * @param {FormReviewGeneratedFieldInput[]} fields - Generated field data to
+ *   return from the model.
+ * @returns {Promise<Array<FormReviewGeneratedFieldInput & {id: string}>>}
+ *   Generated fields joined with their requested field IDs.
+ */
+async function respondWithGeneratedFields(engine, fields) {
+  const { request, respond } = await captureFormReviewRequest(
+    engine,
+    FORM_VALUES_SCHEMA
+  );
+  const requestData = getModelRequestData(request);
+  const responseFields = fields.map((field, index) => ({
+    id: requestData.fields[index].id,
+    ...field,
+  }));
+
+  respond(
+    JSON.stringify({
+      memories_used: [],
+      fields: responseFields,
+    })
+  );
+
+  return responseFields;
+}
