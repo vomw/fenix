@@ -81,10 +81,13 @@ jobs:
           MOZ_AUTOMATION: '1'
         run: |
           set -euo pipefail
+          android_sdk="${ANDROID_SDK_ROOT:-${ANDROID_HOME:?ANDROID_SDK_ROOT or ANDROID_HOME must be set}}"
+          test -d "$android_sdk"
           mozconfig="$RUNNER_TEMP/fenix-release.mozconfig"
           cat > "$mozconfig" <<EOF
           ac_add_options --enable-project=mobile/android
           ac_add_options --target=aarch64-linux-android
+          ac_add_options --with-android-sdk=$android_sdk
           ac_add_options --enable-update-channel=release
           ac_add_options --enable-official-branding
           ac_add_options --enable-artifact-builds
