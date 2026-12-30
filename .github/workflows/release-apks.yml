@@ -10,7 +10,8 @@ permissions:
   contents: read
 
 env:
-  # This checkout contains mobile/android/fenix, not the complete Firefox tree.
+  # Build from the complete Firefox source tree, not from this repository's
+  # intentionally incomplete mobile/android/fenix-only checkout.
   FIREFOX_SOURCE_REPOSITORY: mozilla-firefox/firefox
   FIREFOX_SOURCE_REF: main
   JAVA_VERSION: '21'
@@ -21,11 +22,6 @@ jobs:
     timeout-minutes: 90
 
     steps:
-      - name: Check out this Fenix source
-        uses: actions/checkout@v4
-        with:
-          path: fenix-source
-
       - name: Set up Java
         uses: actions/setup-java@v4
         with:
@@ -42,13 +38,10 @@ jobs:
             --branch "$FIREFOX_SOURCE_REF" \
             "https://github.com/${FIREFOX_SOURCE_REPOSITORY}.git" "$build_root"
           git -C "$build_root" sparse-checkout set --no-cone \
-            gradle android-components third_party
+            /gradle/ /android-components/ /third_party/ \
+            /mobile/android/fenix/ /gradlew /gradlew.bat \
+            /build.gradle /settings.gradle /gradle.properties
           git -C "$build_root" checkout "$FIREFOX_SOURCE_REF"
-          mkdir -p "$build_root/mobile/android/fenix"
-          rsync -a --delete \
-            --exclude='.git' --exclude='.github' \
-            "$GITHUB_WORKSPACE/fenix-source/" \
-            "$build_root/mobile/android/fenix/"
           echo "BUILD_ROOT=$build_root" >> "$GITHUB_ENV"
 
       - name: Restore the release keystore
@@ -65,7 +58,7 @@ jobs:
           test -s "$RUNNER_TEMP/release.keystore"
 
       - name: Build the release ABI splits
-        working-directory: ${{ env.BUILD_ROOT }}
+        working-directory: ${{ env.BUILD_ROOT }}/mobile/android/fenix
         env:
           MOZILLA_OFFICIAL: '1'
           MOZ_AUTOMATION: '1'
@@ -73,10 +66,10 @@ jobs:
         run: |
           set -euo pipefail
           export MOZ_BUILD_DATE="$(date -u +%Y%m%d%H%M%S)"
-          ./gradlew --no-daemon --stacktrace :app:assembleRelease -PdisableDebugSigning
+          ../../../gradlew --no-daemon --stacktrace :app:assembleRelease -PdisableDebugSigning
 
       - name: Align, sign, and name each ABI APK
-        working-directory: ${{ env.BUILD_ROOT }}
+        working-directory: ${{ env.BUILD_ROOT }}/mobile/android/fenix
         shell: bash
         env:
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}

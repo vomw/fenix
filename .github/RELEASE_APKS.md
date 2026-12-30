@@ -48,12 +48,13 @@ FIREFOX_SOURCE_REF: main
 JAVA_VERSION: '21'
 ```
 
-This repository is a checkout of `mobile/android/fenix`, while its Gradle
-settings reference sibling directories from the full Firefox source tree. For
-that reason, the workflow clones a disposable sparse Firefox tree, checks out
-`gradle/`, `android-components/`, and `third_party/`, and overlays this
-repository's Fenix source into `mobile/android/fenix`. The disposable tree is
-not committed or uploaded.
+This repository is an intentionally incomplete checkout of only
+`mobile/android/fenix`; it is not used as build input. The workflow clones a
+disposable sparse checkout of the complete Firefox source tree, including the
+root `gradlew`, root Gradle configuration, `gradle/`, `android-components/`,
+`third_party/`, and the upstream `mobile/android/fenix` source. The build runs
+from `mobile/android/fenix` using the root wrapper at `../../../gradlew`. The
+disposable tree is not committed or uploaded.
 
 The workflow signs the ABI split APKs after Gradle builds them. This is needed
 because this checkout intentionally has no source-level user-keystore signing
