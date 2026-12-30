@@ -1,0 +1,155 @@
+name: Build signed release APKs
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: read
+
+env:
+  # This checkout contains mobile/android/fenix, not the complete Firefox tree.
+  FIREFOX_SOURCE_REPOSITORY: mozilla-firefox/firefox
+  FIREFOX_SOURCE_REF: main
+  JAVA_VERSION: '21'
+
+jobs:
+  build-release-apks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+
+    steps:
+      - name: Check out this Fenix source
+        uses: actions/checkout@v4
+        with:
+          path: fenix-source
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: ${{ env.JAVA_VERSION }}
+          cache: gradle
+
+      - name: Create the disposable Firefox build tree
+        shell: bash
+        run: |
+          set -euo pipefail
+          build_root="$RUNNER_TEMP/firefox-build"
+          git clone --depth 1 --filter=blob:none --no-checkout \
+            --branch "$FIREFOX_SOURCE_REF" \
+            "https://github.com/${FIREFOX_SOURCE_REPOSITORY}.git" "$build_root"
+          git -C "$build_root" sparse-checkout set --no-cone \
+            gradle android-components third_party
+          git -C "$build_root" checkout "$FIREFOX_SOURCE_REF"
+          mkdir -p "$build_root/mobile/android/fenix"
+          rsync -a --delete \
+            --exclude='.git' --exclude='.github' \
+            "$GITHUB_WORKSPACE/fenix-source/" \
+            "$build_root/mobile/android/fenix/"
+          echo "BUILD_ROOT=$build_root" >> "$GITHUB_ENV"
+
+      - name: Restore the release keystore
+        shell: bash
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          set -euo pipefail
+          test -n "$ANDROID_KEYSTORE_BASE64" || {
+            echo 'ANDROID_KEYSTORE_BASE64 is not configured.' >&2
+            exit 1
+          }
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/release.keystore"
+          test -s "$RUNNER_TEMP/release.keystore"
+
+      - name: Build the release ABI splits
+        working-directory: ${{ env.BUILD_ROOT }}
+        env:
+          MOZILLA_OFFICIAL: '1'
+          MOZ_AUTOMATION: '1'
+          MOZ_INCLUDE_SOURCE_INFO: '0'
+        run: |
+          set -euo pipefail
+          export MOZ_BUILD_DATE="$(date -u +%Y%m%d%H%M%S)"
+          ./gradlew --no-daemon --stacktrace :app:assembleRelease -PdisableDebugSigning
+
+      - name: Align, sign, and name each ABI APK
+        working-directory: ${{ env.BUILD_ROOT }}
+        shell: bash
+        env:
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          test -n "$ANDROID_KEYSTORE_PASSWORD"
+          test -n "$ANDROID_KEY_ALIAS"
+          test -n "$ANDROID_KEY_PASSWORD"
+
+          sdk_root="${ANDROID_SDK_ROOT:-${ANDROID_HOME:?ANDROID_SDK_ROOT or ANDROID_HOME must be set}}"
+          build_tools_dir="$(dirname "$(find "$sdk_root/build-tools" -type f -name apksigner | sort -V | tail -n 1)")"
+          aapt="$build_tools_dir/aapt"
+          zipalign="$build_tools_dir/zipalign"
+          apksigner="$build_tools_dir/apksigner"
+          test -x "$aapt" -a -x "$zipalign" -a -x "$apksigner"
+
+          output_dir="$RUNNER_TEMP/release-apks"
+          mkdir -p "$output_dir"
+          shopt -s nullglob
+          declare -A abi_files=(
+            [armeabi-v7a]="app/build/outputs/apk/release/app-release-armeabi-v7a.apk"
+            [arm64-v8a]="app/build/outputs/apk/release/app-release-arm64-v8a.apk"
+            [x86_64]="app/build/outputs/apk/release/app-release-x86_64.apk"
+          )
+
+          for abi in armeabi-v7a arm64-v8a x86_64; do
+            input="${abi_files[$abi]}"
+            test -f "$input" || { echo "Missing $abi APK: $input" >&2; exit 1; }
+
+            package_line="$($aapt dump badging "$input" | sed -n 's/^package: //p' | head -n 1)"
+            app_id="$(sed -n "s/.*name='\([^']*\)'.*/\1/p" <<< "$package_line")"
+            version_name="$(sed -n "s/.*versionName='\([^']*\)'.*/\1/p" <<< "$package_line")"
+            version_code="$(sed -n "s/.*versionCode='\([^']*\)'.*/\1/p" <<< "$package_line")"
+            test -n "$app_id" -a -n "$version_name" -a -n "$version_code"
+
+            safe_version_name="${version_name//[^A-Za-z0-9._-]/_}"
+            base_name="${app_id}-${safe_version_name}-${version_code}-${abi}"
+            aligned="$RUNNER_TEMP/${base_name}-aligned.apk"
+            signed="$output_dir/${base_name}.apk"
+            "$zipalign" -p -f 4 "$input" "$aligned"
+            "$apksigner" sign --ks "$RUNNER_TEMP/release.keystore" \
+              --ks-key-alias "$ANDROID_KEY_ALIAS" \
+              --ks-pass "pass:$ANDROID_KEYSTORE_PASSWORD" \
+              --key-pass "pass:$ANDROID_KEY_PASSWORD" \
+              --out "$signed" "$aligned"
+            "$apksigner" verify --verbose "$signed"
+          done
+          rm -f "$RUNNER_TEMP/release.keystore"
+          find "$output_dir" -maxdepth 1 -type f -name '*.apk' -print
+          echo "APK_OUTPUT_DIR=$output_dir" >> "$GITHUB_ENV"
+
+      - name: Upload armeabi-v7a APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-apk-armeabi-v7a
+          path: ${{ env.APK_OUTPUT_DIR }}/*-armeabi-v7a.apk
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload arm64-v8a APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-apk-arm64-v8a
+          path: ${{ env.APK_OUTPUT_DIR }}/*-arm64-v8a.apk
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload x86_64 APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-apk-x86_64
+          path: ${{ env.APK_OUTPUT_DIR }}/*-x86_64.apk
+          if-no-files-found: error
+          retention-days: 14
