@@ -27,7 +27,7 @@ jobs:
         with:
           distribution: temurin
           java-version: ${{ env.JAVA_VERSION }}
-          cache: gradle
+          # cache: gradle
 
       - name: Create the disposable Firefox build tree
         shell: bash
