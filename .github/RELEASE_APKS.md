@@ -82,6 +82,9 @@ The workflow also exposes the NDK compiler-rt builtins archive as a temporary
 checks, which still pass `-lgcc` although NDK r30 no longer provides that legacy
 filename.
 
+Each ABI job installs the matching Rust standard-library target required by the
+Firefox native build.
+
 The workflow signs the ABI split APK after Gradle builds it. This is needed
 because this checkout intentionally has no source-level user-keystore signing
 configuration; no files outside `.github` are changed.
