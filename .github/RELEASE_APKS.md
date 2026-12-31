@@ -100,6 +100,10 @@ It also restores the pinned `aa-stroke` workflow file when it is absent. Cargo's
 vendored checksum manifest requires that file even though the source snapshot
 does not always include hidden workflow files.
 
+It restores any other missing checksum-listed files from each crate's exact
+versioned crates.io package and verifies every restored file against Cargo's
+recorded SHA-256.
+
 The workflow signs the ABI split APK after Gradle builds it. This is needed
 because this checkout intentionally has no source-level user-keystore signing
 configuration; no files outside `.github` are changed.

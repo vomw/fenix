@@ -197,6 +197,53 @@ jobs:
           echo "6a9f1b122ea02367a2f1ff1fc7b9a728284ceb47fad12e1610cde9d760f4efc3  $aa_stroke_workflow" \
             | sha256sum --check --status
 
+          while IFS=$'\t' read -r crate_dir crate_name crate_version relative_path expected_hash; do
+            archive="$RUNNER_TEMP/crate-${crate_name}-${crate_version}.crate"
+            extract="$RUNNER_TEMP/crate-${crate_name}-${crate_version}"
+            if [[ ! -f "$archive" ]]; then
+              curl --fail --location --retry 3 \
+                "https://crates.io/api/v1/crates/${crate_name}/${crate_version}/download" \
+                --output "$archive"
+            fi
+            if [[ ! -d "$extract" ]]; then
+              mkdir -p "$extract"
+              tar -xzf "$archive" -C "$extract"
+            fi
+            source_file="$(find "$extract" -type f -path "*/$relative_path" -print -quit)"
+            test -n "$source_file" -a -f "$source_file"
+            destination="$crate_dir/$relative_path"
+            mkdir -p "$(dirname "$destination")"
+            cp "$source_file" "$destination"
+            echo "$expected_hash  $destination" | sha256sum --check --status
+          done < <(python3 - "$GITHUB_WORKSPACE" <<'PY'
+          import json
+          import pathlib
+          import sys
+          import tomllib
+
+          root = pathlib.Path(sys.argv[1])
+          for checksum in root.glob("third_party/rust/**/.cargo-checksum.json"):
+              metadata = json.loads(checksum.read_text())
+              missing = [
+                  (name, digest)
+                  for name, digest in metadata.get("files", {}).items()
+                  if not (checksum.parent / name).is_file()
+              ]
+              if not missing:
+                  continue
+              cargo_toml = checksum.parent / "Cargo.toml"
+              if not cargo_toml.is_file():
+                  continue
+              package = tomllib.loads(cargo_toml.read_text()).get("package", {})
+              name = package.get("name")
+              version = package.get("version")
+              if not name or not version:
+                  continue
+              for relative_path, digest in missing:
+                  print(checksum.parent, name, version, relative_path, digest, sep="\t")
+          PY
+          )
+
       - name: Configure the Android build
         shell: bash
         env:
