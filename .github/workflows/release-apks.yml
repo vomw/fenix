@@ -165,6 +165,23 @@ jobs:
           test -x target/release/nimbus-fml
           echo "$GITHUB_WORKSPACE/target/release" >> "$GITHUB_PATH"
 
+      - name: Ensure Breakpad Linux syscall support is present
+        shell: bash
+        run: |
+          set -euo pipefail
+          lss_dir="$GITHUB_WORKSPACE/toolkit/crashreporter/google-breakpad/src/third_party/lss"
+          lss_header="$lss_dir/linux_syscall_support.h"
+          if [[ ! -f "$lss_header" ]]; then
+            lss_revision=fd00dbbd0c06a309c657d89e9430143b179ff6db
+            lss_archive="$RUNNER_TEMP/linux-syscall-support.tar.gz"
+            curl --fail --location --retry 3 \
+              "https://chromium.googlesource.com/linux-syscall-support/+archive/${lss_revision}.tar.gz" \
+              --output "$lss_archive"
+            mkdir -p "$lss_dir"
+            tar -xzf "$lss_archive" -C "$lss_dir"
+          fi
+          test -f "$lss_header"
+
       - name: Configure the Android build
         shell: bash
         env:

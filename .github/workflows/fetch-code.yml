@@ -25,6 +25,18 @@ jobs:
             https://github.com/mozilla-firefox/firefox.git "$source_root"
           git -C "$source_root" checkout
 
+          lss_revision=fd00dbbd0c06a309c657d89e9430143b179ff6db
+          lss_archive="$RUNNER_TEMP/linux-syscall-support.tar.gz"
+          curl --fail --location --retry 3 \
+            "https://chromium.googlesource.com/linux-syscall-support/+archive/${lss_revision}.tar.gz" \
+            --output "$lss_archive"
+          mkdir -p "$RUNNER_TEMP/linux-syscall-support"
+          tar -xzf "$lss_archive" -C "$RUNNER_TEMP/linux-syscall-support"
+          mkdir -p "$source_root/toolkit/crashreporter/google-breakpad/src/third_party/lss"
+          rsync -a "$RUNNER_TEMP/linux-syscall-support/" \
+            "$source_root/toolkit/crashreporter/google-breakpad/src/third_party/lss/"
+          test -f "$source_root/toolkit/crashreporter/google-breakpad/src/third_party/lss/linux_syscall_support.h"
+
           # The repository itself is the build tree after this sync. Preserve
           # its Git metadata and workflows, and replace the incomplete source
           # checkout with all files needed by the Fenix Gradle build.
