@@ -142,6 +142,9 @@ jobs:
           compat_dir="$RUNNER_TEMP/android-libgcc-${runtime_arch}"
           mkdir -p "$compat_dir"
           ln -s "$runtime_lib" "$compat_dir/libgcc.a"
+          toolchain="$ANDROID_NDK_PATH/toolchains/llvm/prebuilt/linux-x86_64"
+          mkdir -p "$toolchain/lib/gcc/${{ matrix.target }}/4.9.x"
+          ln -sfn "$runtime_lib" "$toolchain/lib/gcc/${{ matrix.target }}/4.9.x/libgcc.a"
           echo "ANDROID_LIBGCC_COMPAT=$compat_dir" >> "$GITHUB_ENV"
 
       - name: Build the embedded UniFFI bindgen tool
