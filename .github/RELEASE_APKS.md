@@ -96,6 +96,10 @@ The fetch workflow also vendors Firefox's pinned Breakpad Linux Syscall Support
 dependency. The release workflow checks for it and downloads the same pinned
 revision when an older checkout does not contain it.
 
+It also restores the pinned `aa-stroke` workflow file when it is absent. Cargo's
+vendored checksum manifest requires that file even though the source snapshot
+does not always include hidden workflow files.
+
 The workflow signs the ABI split APK after Gradle builds it. This is needed
 because this checkout intentionally has no source-level user-keystore signing
 configuration; no files outside `.github` are changed.

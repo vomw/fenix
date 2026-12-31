@@ -37,6 +37,15 @@ jobs:
             "$source_root/toolkit/crashreporter/google-breakpad/src/third_party/lss/"
           test -f "$source_root/toolkit/crashreporter/google-breakpad/src/third_party/lss/linux_syscall_support.h"
 
+          aa_stroke_revision=5776bdfc8ad664a1503db668fab397d818a5f98a
+          aa_stroke_workflow="$source_root/third_party/rust/aa-stroke/.github/workflows/rust.yml"
+          mkdir -p "$(dirname "$aa_stroke_workflow")"
+          curl --fail --location --retry 3 \
+            "https://raw.githubusercontent.com/FirefoxGraphics/aa-stroke/${aa_stroke_revision}/.github/workflows/rust.yml" \
+            --output "$aa_stroke_workflow"
+          echo "6a9f1b122ea02367a2f1ff1fc7b9a728284ceb47fad12e1610cde9d760f4efc3  $aa_stroke_workflow" \
+            | sha256sum --check --status
+
           # The repository itself is the build tree after this sync. Preserve
           # its Git metadata and workflows, and replace the incomplete source
           # checkout with all files needed by the Fenix Gradle build.
@@ -59,4 +68,3 @@ jobs:
             git commit -m "Fenix source $(date -u +%Y-%m-%dT%H:%M:%SZ)"
             git push
           fi
-

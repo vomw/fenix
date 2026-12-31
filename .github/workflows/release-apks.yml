@@ -182,6 +182,21 @@ jobs:
           fi
           test -f "$lss_header"
 
+      - name: Ensure vendored Rust sources are complete
+        shell: bash
+        run: |
+          set -euo pipefail
+          aa_stroke_workflow="$GITHUB_WORKSPACE/third_party/rust/aa-stroke/.github/workflows/rust.yml"
+          if [[ ! -f "$aa_stroke_workflow" ]]; then
+            aa_stroke_revision=5776bdfc8ad664a1503db668fab397d818a5f98a
+            mkdir -p "$(dirname "$aa_stroke_workflow")"
+            curl --fail --location --retry 3 \
+              "https://raw.githubusercontent.com/FirefoxGraphics/aa-stroke/${aa_stroke_revision}/.github/workflows/rust.yml" \
+              --output "$aa_stroke_workflow"
+          fi
+          echo "6a9f1b122ea02367a2f1ff1fc7b9a728284ceb47fad12e1610cde9d760f4efc3  $aa_stroke_workflow" \
+            | sha256sum --check --status
+
       - name: Configure the Android build
         shell: bash
         env:
