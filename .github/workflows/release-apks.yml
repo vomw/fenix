@@ -11,24 +11,12 @@ permissions:
 
 env:
   JAVA_VERSION: '25'
+  RELEASE_ABI: arm64-v8a
 
 jobs:
   build-release-apks:
     runs-on: ubuntu-latest
     timeout-minutes: 180
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - abi: armeabi-v7a
-            target: arm-linux-androideabi
-            rust-target: armv7-linux-androideabi
-          - abi: arm64-v8a
-            target: aarch64-linux-android
-            rust-target: aarch64-linux-android
-          - abi: x86_64
-            target: x86_64-linux-android
-            rust-target: x86_64-linux-android
 
     steps:
       - name: Check out the complete Firefox build tree
@@ -133,11 +121,23 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          case "${{ matrix.target }}" in
-            arm-linux-androideabi) runtime_arch=arm ;;
-            aarch64-linux-android) runtime_arch=aarch64 ;;
-            x86_64-linux-android) runtime_arch=x86_64 ;;
-            *) echo "Unsupported Android target: ${{ matrix.target }}" >&2; exit 1 ;;
+          case "$RELEASE_ABI" in
+            armeabi-v7a)
+              runtime_arch=arm
+              android_target=arm-linux-androideabi
+              rust_target=armv7-linux-androideabi
+              ;;
+            arm64-v8a)
+              runtime_arch=aarch64
+              android_target=aarch64-linux-android
+              rust_target=aarch64-linux-android
+              ;;
+            x86_64)
+              runtime_arch=x86_64
+              android_target=x86_64-linux-android
+              rust_target=x86_64-linux-android
+              ;;
+            *) echo "Unsupported RELEASE_ABI: $RELEASE_ABI" >&2; exit 1 ;;
           esac
           runtime_lib="$(find "$ANDROID_NDK_PATH/toolchains/llvm/prebuilt/linux-x86_64" \
             -type f -name "libclang_rt.builtins-${runtime_arch}-android.a" -print -quit)"
@@ -146,15 +146,17 @@ jobs:
           mkdir -p "$compat_dir"
           ln -s "$runtime_lib" "$compat_dir/libgcc.a"
           toolchain="$ANDROID_NDK_PATH/toolchains/llvm/prebuilt/linux-x86_64"
-          mkdir -p "$toolchain/lib/gcc/${{ matrix.target }}/4.9.x"
-          ln -sfn "$runtime_lib" "$toolchain/lib/gcc/${{ matrix.target }}/4.9.x/libgcc.a"
+          mkdir -p "$toolchain/lib/gcc/$android_target/4.9.x"
+          ln -sfn "$runtime_lib" "$toolchain/lib/gcc/$android_target/4.9.x/libgcc.a"
+          echo "ANDROID_TARGET=$android_target" >> "$GITHUB_ENV"
+          echo "ANDROID_RUST_TARGET=$rust_target" >> "$GITHUB_ENV"
           echo "ANDROID_LIBGCC_COMPAT=$compat_dir" >> "$GITHUB_ENV"
 
       - name: Build the embedded UniFFI bindgen tool
         shell: bash
         run: |
           set -euo pipefail
-          rustup target add "${{ matrix.rust-target }}"
+          rustup target add "$ANDROID_RUST_TARGET"
           cargo install --locked cbindgen
           cargo build --locked --release \
             -p toolchain-embedded-uniffi-bindgen \
@@ -175,7 +177,7 @@ jobs:
           mozconfig="$RUNNER_TEMP/fenix-release.mozconfig"
           cat > "$mozconfig" <<EOF
           ac_add_options --enable-project=mobile/android
-          ac_add_options --target=${{ matrix.target }}
+          ac_add_options --target=$ANDROID_TARGET
           ac_add_options --with-android-sdk=$android_sdk
           ac_add_options --with-android-ndk=$ANDROID_NDK_PATH
           ac_add_options --enable-update-channel=release
@@ -239,7 +241,7 @@ jobs:
           output_dir="$RUNNER_TEMP/release-apks"
           mkdir -p "$output_dir"
           shopt -s nullglob
-          abi="${{ matrix.abi }}"
+          abi="$RELEASE_ABI"
           input="app/build/outputs/apk/release/app-release-${abi}.apk"
           test -f "$input" || { echo "Missing $abi APK: $input" >&2; exit 1; }
 
@@ -267,7 +269,7 @@ jobs:
       - name: Upload ABI APK
         uses: actions/upload-artifact@v4
         with:
-          name: release-apk-${{ matrix.abi }}
-          path: ${{ env.APK_OUTPUT_DIR }}/*-${{ matrix.abi }}.apk
+          name: release-apk-${{ env.RELEASE_ABI }}
+          path: ${{ env.APK_OUTPUT_DIR }}/*-${{ env.RELEASE_ABI }}.apk
           if-no-files-found: error
           retention-days: 14

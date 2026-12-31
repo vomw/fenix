@@ -71,18 +71,20 @@ root `mach` command. Before the Firefox build runs, the APK workflow creates a
 temporary Android mozconfig and runs `./mach configure`, which generates the
 required `config.status.json` object-directory configuration.
 
-Each matrix job targets one ABI and builds its native GeckoView artifact from
-the checked-out Firefox tree. The job uses Android NDK r30, runs `mach build`,
-publishes GeckoView into the local object-directory Maven repository, and then
-assembles the matching Fenix ABI split. This avoids resolving an unpublished
-timestamped GeckoView artifact from Mozilla's Maven repository.
+Each workflow run targets one ABI, configured by `RELEASE_ABI` near the top of
+`release-apks.yml`. It defaults to `arm64-v8a`; change it to `armeabi-v7a` or
+`x86_64` to build that ABI instead. The job builds its native GeckoView artifact
+from the checked-out Firefox tree, publishes it into the local object-directory
+Maven repository, and assembles the matching Fenix ABI split. This avoids
+resolving an unpublished timestamped GeckoView artifact from Mozilla's Maven
+repository.
 
 The workflow also exposes the NDK compiler-rt builtins archive as a temporary
 `libgcc.a`. This is a compatibility shim for this Firefox revision's configure
 checks, which still pass `-lgcc` although NDK r30 no longer provides that legacy
 filename.
 
-Each ABI job installs the matching Rust standard-library target required by the
+The job installs the matching Rust standard-library target required by the
 Firefox native build and installs the host `cbindgen` tool required by Firefox
 configure.
 
