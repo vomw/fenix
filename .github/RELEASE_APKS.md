@@ -86,6 +86,10 @@ Each ABI job installs the matching Rust standard-library target required by the
 Firefox native build and installs the host `cbindgen` tool required by Firefox
 configure.
 
+The temporary mozconfig disables optional WASM-sandboxed libraries because the
+workflow does not install a separate WASI SDK; this is accepted by the Firefox
+configure system for Android builds.
+
 The workflow signs the ABI split APK after Gradle builds it. This is needed
 because this checkout intentionally has no source-level user-keystore signing
 configuration; no files outside `.github` are changed.
