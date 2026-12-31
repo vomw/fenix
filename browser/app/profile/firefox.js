@@ -843,6 +843,15 @@ pref("browser.ml.embedGen.textEmbeddingFeatureModel", "");
 // Minimum length threshold for semantic history search
 pref("browser.urlbar.suggest.semanticHistory.minLength", 8);
 
+// Semantic history distance threshold ramp: the threshold grows by PerChar for
+// each character typed beyond minLength, up to Max. A Max lower than
+// places.semanticHistory.distanceThreshold disables the ramp. Both are floats
+// stored as strings, for example "0.5". Extra whitespace and the scheme, query
+// and fragment of URLs don't count, but domain scoped searches include the words
+// from the URL query and fragment.
+pref("browser.urlbar.suggest.semanticHistory.distanceThresholdMax", "0");
+pref("browser.urlbar.suggest.semanticHistory.distanceThresholdPerChar", "0");
+
 // If `browser.urlbar.addons.featureGate` is true, this controls whether
 // addons suggestions are turned on.
 pref("browser.urlbar.suggest.addons", true);
@@ -2500,6 +2509,8 @@ pref("browser.smartwindow.actionsToolbar.enabled", false);
 pref("browser.smartwindow.actionsToolbar.experimental", false);
 pref("browser.smartwindow.actionsToolbar.experimentalMenu", false);
 #endif
+pref("browser.smartwindow.actionsToolbar.history", true);
+pref("browser.smartwindow.actionsToolbar.historySeenMs", 1000);
 pref("browser.smartwindow.actionsToolbar.localActions", true);
 pref("browser.smartwindow.actionsToolbar.logLevel", "Error");
 pref("browser.smartwindow.actionsToolbar.maxLabelLength", 100);
@@ -2516,6 +2527,7 @@ pref("browser.smartwindow.actionsToolbar.sidebarMenu", true);
 pref("browser.smartwindow.actionsToolbar.skipPlaceholders", "page_text,page_anchors");
 pref("browser.smartwindow.actionsToolbar.suggestionCache", 50);
 pref("browser.smartwindow.actionsToolbar.visible", true);
+pref("browser.smartwindow.customPrompts", "");
 pref("browser.smartwindow.pageMetadata.enabled", false);
 // Default endpoint for preset models
 pref("browser.smartwindow.endpoint", "https://mlpa-prod-prod-mozilla.freetls.fastly.net/v1");
@@ -2523,6 +2535,13 @@ pref("browser.smartwindow.auth.impl", "fxa");
 pref("browser.smartwindow.auth.guest.mode", "fetch");
 pref("browser.smartwindow.auth.guest.token", "");
 pref("browser.smartwindow.auth.guest.refusal", "");
+// For testing: one of "dynamic", "interactive" or "non-interactive" makes
+// Fastly force that challenge type on the guest verify request. Only works
+// on the dev endpoint.
+pref("browser.smartwindow.auth.guest.forceChallenge", "");
+// How many verify requests per sign-in get the header. 0 or less forces
+// every request, so the challenge never lets the user through.
+pref("browser.smartwindow.auth.guest.forceChallengeCount", 1);
 pref("browser.smartwindow.tos.consentTime", 0);
 pref("browser.smartwindow.tos.consentSource", "");
 pref("browser.smartwindow.apiKey", "");
@@ -2572,6 +2591,10 @@ pref("browser.smartwindow.smartformfill.enabled", true);
 
 // Markets Smart Form Fill is offered in, as RegionLocaleMap JSON
 pref("browser.smartwindow.smartformfill.supportedRegions", '[["*",["*"]],["!FR",["*"]]]');
+
+// Offer Smart Form Fill in Classic Windows to users who accepted the Terms of
+// Use.
+pref("browser.smartwindow.smartformfill.enableInClassic", false);
 
 // How many fields a form needs before Smart Form Fill offers itself for it,
 // which keeps the feature away from the stray inputs a page uses for

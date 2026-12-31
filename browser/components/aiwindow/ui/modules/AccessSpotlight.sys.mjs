@@ -13,6 +13,7 @@ const lazy = XPCOMUtils.declareLazy({
 });
 
 const ACCEPTED_TOPIC = "smartwindow-tou-accepted";
+const SPOTLIGHT_URL = "chrome://browser/content/spotlight.html";
 
 const SIGN_IN_ACTION = {
   type: "MULTI_ACTION",
@@ -55,25 +56,35 @@ const SMART_WINDOW_LINKS = {
 };
 
 /**
+ * @param {string} string_id Fluent ID of the text
+ * @param {string} marginBlock
+ * @param {object} [links] The link actions of the links the text contains
+ * @returns {object} A text block of a Terms of Use modal
+ */
+function termsText(string_id, marginBlock, links = {}) {
+  return {
+    type: "text",
+    text: {
+      string_id,
+      fontSize: "15px",
+      marginBlock,
+      marginInline: "22px",
+    },
+    link_keys: Object.keys(links),
+  };
+}
+
+/**
  * Builds a Terms of Use Spotlight modal.
  *
  * @param {object} options
  * @param {string} options.id The Spotlight message ID
- * @param {string} options.titleId Fluent ID of the title
- * @param {string} [options.subtitleId] Fluent ID of the subtitle
  * @param {object[]} options.texts The text blocks above the buttons
  * @param {object} options.links The link actions the texts' link_keys name
- * @param {object} options.acceptAction What Agree and continue does
+ * @param {object} options.acceptAction What Continue does
  * @returns {object} The Spotlight message
  */
-function termsOfUseMessage({
-  id,
-  titleId,
-  subtitleId,
-  texts,
-  links,
-  acceptAction,
-}) {
+function termsOfUseMessage({ id, texts, links, acceptAction }) {
   return {
     id,
     template: "spotlight",
@@ -88,6 +99,7 @@ function termsOfUseMessage({
             screen_style: {
               width: "559px",
             },
+            split_content_padding_inline: "50px",
             logo: {
               imageURL:
                 "chrome://browser/content/aiwindow/assets/kit-walk-screen.svg",
@@ -96,19 +108,18 @@ function termsOfUseMessage({
             },
             title: {
               fontSize: "26px",
-              string_id: titleId,
+              string_id: "smartwindow-tou-title",
             },
-            ...(subtitleId && {
-              subtitle: {
-                fontSize: "15px",
-                string_id: subtitleId,
-              },
-            }),
+            subtitle: {
+              fontSize: "15px",
+              lineHeight: "normal",
+              string_id: "smartwindow-tou-intro",
+            },
             above_button_content: texts,
             ...links,
             additional_button: {
               label: {
-                string_id: "smartwindow-guest-tou-accept",
+                string_id: "smartwindow-tou-continue",
                 paddingBlock: "4px",
               },
               style: "primary",
@@ -117,7 +128,7 @@ function termsOfUseMessage({
             },
             primary_button: {
               label: {
-                string_id: "smartwindow-guest-tou-not-now",
+                string_id: "smartwindow-tou-cancel",
                 paddingBlock: "4px",
               },
               style: "secondary",
@@ -140,19 +151,12 @@ function termsOfUseMessage({
 
 const TOU_GUEST_MESSAGE = termsOfUseMessage({
   id: "AI_WINDOW_TOU_GUEST_MODAL",
-  titleId: "smartwindow-guest-tou-title",
-  subtitleId: "smartwindow-guest-tou-intro",
   texts: [
-    {
-      type: "text",
-      text: {
-        string_id: "smartwindow-guest-tou-body",
-        fontSize: "15px",
-        marginBlock: "0 24px",
-        marginInline: "32px",
-      },
-      link_keys: Object.keys(SMART_WINDOW_LINKS),
-    },
+    termsText(
+      "smartwindow-tou-terms-smartwindow",
+      "16px 24px",
+      SMART_WINDOW_LINKS
+    ),
   ],
   links: SMART_WINDOW_LINKS,
   acceptAction: {
@@ -178,41 +182,22 @@ function firefoxTermsOfUseMessage(includeSmartWindowTerms) {
       "https://www.mozilla.org/privacy/firefox/"
     ),
   };
-  const line = (string_id, link_keys, marginBlock = "0") => ({
-    type: "text",
-    text: {
-      string_id,
-      fontSize: "15px",
-      marginBlock,
-      marginInline: "32px",
-    },
-    ...(link_keys && { link_keys }),
-  });
   return termsOfUseMessage({
     id: "AI_WINDOW_FIREFOX_TOU_MODAL",
-    titleId: "smartwindow-firefox-tou-title",
-    texts: [
-      line("smartwindow-firefox-tou-body-intro"),
-      line(
-        "smartwindow-firefox-tou-body-firefox-links",
-        Object.keys(firefoxLinks)
-      ),
-      ...(includeSmartWindowTerms
-        ? [
-            line(
-              "smartwindow-firefox-tou-body-smartwindow-links",
-              Object.keys(SMART_WINDOW_LINKS)
-            ),
-          ]
-        : []),
-      line("smartwindow-firefox-tou-review", ["learn_more"], "16px 24px"),
-    ],
+    texts: includeSmartWindowTerms
+      ? [
+          termsText("smartwindow-tou-terms-both-intro", "16px 0"),
+          termsText("smartwindow-tou-terms-firefox-links", "0", firefoxLinks),
+          termsText(
+            "smartwindow-tou-terms-smartwindow-links",
+            "0 24px",
+            SMART_WINDOW_LINKS
+          ),
+        ]
+      : [termsText("smartwindow-tou-terms-firefox", "16px 24px", firefoxLinks)],
     links: {
       ...firefoxLinks,
       ...(includeSmartWindowTerms && SMART_WINDOW_LINKS),
-      learn_more: openLink(
-        "https://support.mozilla.org/kb/firefox-terms-of-use-faq"
-      ),
     },
     acceptAction: {
       type: "MULTI_ACTION",
@@ -329,6 +314,65 @@ const GUEST_CAP_MESSAGE = signInMessage(
   "smartwindow-guest-cap-body"
 );
 
+/**
+ * @param {string} url The guest verification page to load
+ * @returns {object} The Spotlight message with the page in an embedded browser
+ */
+function guestVerifyMessage(url) {
+  return {
+    id: "AI_WINDOW_GUEST_VERIFY_MODAL",
+    template: "spotlight",
+    content: {
+      template: "multistage",
+      id: "AI_WINDOW_GUEST_VERIFY_MODAL",
+      modal: "window",
+      screens: [
+        {
+          id: "AI_WINDOW_GUEST_VERIFY_MODAL",
+          content: {
+            // Sized for Fastly's interactive challenge: a 455px card plus
+            // padding, about 640px tall with its error box shown. Fastly's
+            // page doesn't scroll, so the modal scrolls in short windows.
+            screen_style: {
+              width: "600px",
+              overflow: "auto",
+            },
+            // Fastly's page already has about 27px of space around its card.
+            split_content_padding_block: "0 8px",
+            title: {
+              fontSize: "20px",
+              marginBlock: "24px 0",
+              string_id: "smartwindow-guest-verify-title",
+            },
+            tiles_container: {
+              style: {
+                marginBlock: "0",
+              },
+            },
+            tiles: [
+              {
+                type: "embedded_browser",
+                data: {
+                  url,
+                  style: {
+                    width: "100%",
+                    height: "640px",
+                  },
+                },
+              },
+            ],
+            dismiss_button: {
+              action: {
+                dismiss: true,
+              },
+            },
+          },
+        },
+      ],
+    },
+  };
+}
+
 export const AccessSpotlight = {
   /**
    * Shows the Terms of Use Spotlight modal: the Smart Window one, or the
@@ -378,5 +422,57 @@ export const AccessSpotlight = {
         ? GUEST_CAP_MESSAGE
         : GUEST_UNAVAILABLE_MESSAGE
     );
+  },
+
+  /**
+   * Shows a Spotlight modal that loads the guest verification page in an
+   * embedded browser.
+   *
+   * @param {Browser} browser
+   * @param {string} url The verification page to load
+   * @param {Function} onBrowserReady Called with (embeddedBrowser, dialog)
+   *   once the embedded browser exists
+   * @returns {Promise<boolean>} Resolves to true once the modal has closed, or
+   *   to false if it could not be shown.
+   */
+  async showGuestVerification(browser, url, onBrowserReady) {
+    const win = browser.documentGlobal;
+    let observer = null;
+
+    const onDialogOpen = event => {
+      const { dialog } = event.detail;
+      const doc = dialog.frameContentWindow?.document;
+      if (doc?.documentURI !== SPOTLIGHT_URL) {
+        return;
+      }
+      win.removeEventListener("dialogopen", onDialogOpen);
+
+      const tryAttach = () => {
+        const embedded = doc.querySelector(
+          ".embedded-browser-container browser"
+        );
+        if (!embedded?.browsingContext) {
+          return false;
+        }
+        observer?.disconnect();
+        onBrowserReady(embedded, dialog);
+        return true;
+      };
+      if (!tryAttach()) {
+        observer = new doc.defaultView.MutationObserver(tryAttach);
+        observer.observe(doc, { childList: true, subtree: true });
+      }
+    };
+
+    win.addEventListener("dialogopen", onDialogOpen);
+    try {
+      return await lazy.Spotlight.showSpotlightDialog(
+        browser,
+        guestVerifyMessage(url)
+      );
+    } finally {
+      win.removeEventListener("dialogopen", onDialogOpen);
+      observer?.disconnect();
+    }
   },
 };

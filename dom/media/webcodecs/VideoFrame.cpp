@@ -24,6 +24,7 @@
 #include "mozilla/dom/BufferSourceBinding.h"
 #include "mozilla/dom/CanvasUtils.h"
 #include "mozilla/dom/DOMRect.h"
+#include "mozilla/dom/Document.h"
 #include "mozilla/dom/HTMLCanvasElement.h"
 #include "mozilla/dom/HTMLImageElement.h"
 #include "mozilla/dom/HTMLVideoElement.h"
@@ -39,9 +40,11 @@
 #include "mozilla/gfx/Swizzle.h"
 #include "mozilla/layers/LayersSurfaces.h"
 #include "mozilla/webgpu/ExternalTexture.h"
+#include "nsICanvasRenderingContextInternal.h"
 #include "nsIPrincipal.h"
 #include "nsIURI.h"
 #include "nsLayoutUtils.h"
+#include "nsRFPService.h"
 
 extern mozilla::LazyLogModule gWebCodecsLog;
 
@@ -1406,7 +1409,7 @@ JSObject* VideoFrame::WrapObject(JSContext* aCx,
 bool VideoFrame::PrefEnabled(JSContext* aCx, JSObject* aObj) {
   return (StaticPrefs::dom_media_webcodecs_enabled() ||
           StaticPrefs::dom_media_webcodecs_image_decoder_enabled()) &&
-         !nsRFPService::IsWebCodecsRFPTargetEnabled(aCx);
+         !nsRFPService::IsWebCodecsRFPTargetEnabled(aObj);
 }
 
 // Pixels of a canvas in a VideoFrame can be read back raw with copyTo(), so
@@ -1614,6 +1617,12 @@ already_AddRefed<VideoFrame> VideoFrame::Constructor(
     aRv.ThrowTypeError(frameResult.unwrapErr());
     return nullptr;
   }
+
+  auto usage = CanvasUsage::CreateUsage(
+      false, aCanvasElement.GetCurrentContextType(),
+      CanvasExtractionAPI::VideoFrameFromCanvas, aCanvasElement.GetSize(),
+      aCanvasElement.GetCurrentContext());
+  aCanvasElement.OwnerDoc()->RecordCanvasUsage(usage);
   return frameResult.unwrap();
 }
 
@@ -1732,6 +1741,13 @@ already_AddRefed<VideoFrame> VideoFrame::Constructor(
   if (r.isErr()) {
     aRv.ThrowTypeError(r.unwrapErr());
     return nullptr;
+  }
+
+  if (nsICanvasRenderingContextInternal* context =
+          aOffscreenCanvas.GetContext()) {
+    context->RecordCanvasUsage(
+        CanvasExtractionAPI::VideoFrameFromCanvas,
+        CSSIntSize(aOffscreenCanvas.Width(), aOffscreenCanvas.Height()));
   }
   return r.unwrap();
 }

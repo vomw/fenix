@@ -2160,6 +2160,27 @@ nsCString CanvasUsageSourceToString(CanvasUsageSource aSource) {
   APPEND_IF_SET(Worker_OffscreenCanvasCanvas2D_Canvas2D_toBlob,
                 "Worker_OffscreenCanvasCanvas2D_Canvas2D_toBlob");
 
+  APPEND_IF_SET(MainThread_Canvas_captureStream,
+                "MainThread_Canvas_captureStream");
+  APPEND_IF_SET(AnyThread_AnyCanvas_2D_VideoFrame,
+                "AnyThread_AnyCanvas_2D_VideoFrame");
+  APPEND_IF_SET(AnyThread_AnyCanvas_WebGL_VideoFrame,
+                "AnyThread_AnyCanvas_WebGL_VideoFrame");
+  APPEND_IF_SET(AnyThread_AnyCanvas_WebGPU_VideoFrame,
+                "AnyThread_AnyCanvas_WebGPU_VideoFrame");
+  APPEND_IF_SET(AnyThread_AnyCanvas_ImageBitmap_VideoFrame,
+                "AnyThread_AnyCanvas_ImageBitmap_VideoFrame");
+  APPEND_IF_SET(AnyThread_AnyCanvas_2D_WebGPUCopyExternalImage,
+                "AnyThread_AnyCanvas_2D_WebGPUCopyExternalImage");
+  APPEND_IF_SET(AnyThread_AnyCanvas_WebGL_WebGPUCopyExternalImage,
+                "AnyThread_AnyCanvas_WebGL_WebGPUCopyExternalImage");
+  APPEND_IF_SET(AnyThread_AnyCanvas_WebGPU_WebGPUCopyExternalImage,
+                "AnyThread_AnyCanvas_WebGPU_WebGPUCopyExternalImage");
+  APPEND_IF_SET(AnyThread_AnyCanvas_ImageBitmap_WebGPUCopyExternalImage,
+                "AnyThread_AnyCanvas_ImageBitmap_WebGPUCopyExternalImage");
+  APPEND_IF_SET(AnyThread_AnyCanvas_WebGL2_getBufferSubData,
+                "AnyThread_AnyCanvas_WebGL2_getBufferSubData");
+
 #undef APPEND_IF_SET
 
   if (accumulated.IsEmpty()) {
@@ -2202,6 +2223,56 @@ CanvasUsageSource CanvasUsage::GetCanvasUsageSource(
              aComment, isOffscreen, static_cast<int>(contextType),
              static_cast<int>(api), isMainThread));
   };
+
+  auto byContextType = [&](CanvasUsageSource a2D, CanvasUsageSource aWebGL,
+                           CanvasUsageSource aWebGPU,
+                           CanvasUsageSource aImageBitmap) {
+    switch (contextType) {
+      case dom::CanvasContextType::Canvas2D:
+      case dom::CanvasContextType::OffscreenCanvas2D:
+        return a2D;
+      case dom::CanvasContextType::WebGL1:
+      case dom::CanvasContextType::WebGL2:
+        return aWebGL;
+      case dom::CanvasContextType::WebGPU:
+        return aWebGPU;
+      case dom::CanvasContextType::ImageBitmap:
+        return aImageBitmap;
+      default:
+        logImpossible("Unknown context type");
+        return CanvasUsageSource::Impossible;
+    }
+  };
+
+  // These have their own sources, regardless of the readback path used by the
+  // other APIs.
+  switch (api) {
+    case CanvasExtractionAPI::CaptureStream:
+      if (isOffscreen || !isMainThread) {
+        logImpossible("captureStream() off an HTMLCanvasElement");
+        return CanvasUsageSource::Impossible;
+      }
+      return MainThread_Canvas_captureStream;
+    case CanvasExtractionAPI::VideoFrameFromCanvas:
+      return byContextType(AnyThread_AnyCanvas_2D_VideoFrame,
+                           AnyThread_AnyCanvas_WebGL_VideoFrame,
+                           AnyThread_AnyCanvas_WebGPU_VideoFrame,
+                           AnyThread_AnyCanvas_ImageBitmap_VideoFrame);
+    case CanvasExtractionAPI::WebGPUCopyExternalImage:
+      return byContextType(
+          AnyThread_AnyCanvas_2D_WebGPUCopyExternalImage,
+          AnyThread_AnyCanvas_WebGL_WebGPUCopyExternalImage,
+          AnyThread_AnyCanvas_WebGPU_WebGPUCopyExternalImage,
+          AnyThread_AnyCanvas_ImageBitmap_WebGPUCopyExternalImage);
+    case CanvasExtractionAPI::GetBufferSubData:
+      if (contextType != dom::CanvasContextType::WebGL2) {
+        logImpossible("getBufferSubData() off a WebGL2 context");
+        return CanvasUsageSource::Impossible;
+      }
+      return AnyThread_AnyCanvas_WebGL2_getBufferSubData;
+    default:
+      break;
+  }
 
   // Non-offscreen (HTMLCanvasElement) path (always main thread).
   if (!isOffscreen) {
@@ -3284,7 +3355,7 @@ bool nsRFPService::ExposeWebCodecsAPI(JSContext* aCx, JSObject* aObj) {
     return false;
   }
 
-  return !IsWebCodecsRFPTargetEnabled(aCx);
+  return !IsWebCodecsRFPTargetEnabled(aObj);
 }
 
 /* static */
@@ -3294,35 +3365,15 @@ bool nsRFPService::ExposeWebCodecsAPIImageDecoder(JSContext* aCx,
     return false;
   }
 
-  return !IsWebCodecsRFPTargetEnabled(aCx);
+  return !IsWebCodecsRFPTargetEnabled(aObj);
 }
 
 /* static */
-bool nsRFPService::IsWebCodecsRFPTargetEnabled(JSContext* aCx) {
-  if (!nsContentUtils::ShouldResistFingerprinting("Efficiency check",
-                                                  RFPTarget::WebCodecs)) {
-    return false;
-  }
+bool nsRFPService::IsWebCodecsRFPTargetEnabled(JSObject* aObj) {
+  nsCOMPtr<nsIGlobalObject> global = aObj ? xpc::NativeGlobal(aObj) : nullptr;
 
-  // We know that the RFPTarget::WebCodecs is enabled, check if principal
-  // is exempted.
-
-  if (NS_WARN_IF(!aCx)) {
-    MOZ_LOG(gResistFingerprintingLog, LogLevel::Warning,
-            ("nsRFPService::IsWebCodecsRFPTargetEnabled called with null "
-             "JSContext"));
-    return true;
-  }
-
-  // Once bug 1973966 is resolved, we can replace this section with just
-  // nsIPrincipal* principal = nsContentUtils::SubjectPrincipal(aCx);
-  JS::Realm* realm = js::GetContextRealm(aCx);
-  MOZ_ASSERT(realm);
-  JSPrincipals* principals = JS::GetRealmPrincipals(realm);
-  nsIPrincipal* principal = nsJSPrincipals::get(principals);
-
-  return nsContentUtils::ShouldResistFingerprinting_dangerous(
-      principal, "Principal is the best context we have", RFPTarget::WebCodecs);
+  return nsContentUtils::ShouldResistFingerprinting(global,
+                                                    RFPTarget::WebCodecs);
 }
 
 uint32_t nsRFPService::CollapseMaxTouchPoints(uint32_t aMaxTouchPoints) {
