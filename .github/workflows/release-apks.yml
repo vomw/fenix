@@ -126,6 +126,24 @@ jobs:
           test -x "$ndk_root/toolchains/llvm/prebuilt/linux-x86_64/bin/clang"
           echo "ANDROID_NDK_PATH=$ndk_root" >> "$GITHUB_ENV"
 
+      - name: Provide the legacy Android libgcc name
+        shell: bash
+        run: |
+          set -euo pipefail
+          case "${{ matrix.target }}" in
+            arm-linux-androideabi) runtime_arch=arm ;;
+            aarch64-linux-android) runtime_arch=aarch64 ;;
+            x86_64-linux-android) runtime_arch=x86_64 ;;
+            *) echo "Unsupported Android target: ${{ matrix.target }}" >&2; exit 1 ;;
+          esac
+          runtime_lib="$(find "$ANDROID_NDK_PATH/toolchains/llvm/prebuilt/linux-x86_64" \
+            -type f -name "libclang_rt.builtins-${runtime_arch}-android.a" -print -quit)"
+          test -n "$runtime_lib" -a -f "$runtime_lib"
+          compat_dir="$RUNNER_TEMP/android-libgcc-${runtime_arch}"
+          mkdir -p "$compat_dir"
+          ln -s "$runtime_lib" "$compat_dir/libgcc.a"
+          echo "ANDROID_LIBGCC_COMPAT=$compat_dir" >> "$GITHUB_ENV"
+
       - name: Build the embedded UniFFI bindgen tool
         shell: bash
         run: |
@@ -160,7 +178,9 @@ jobs:
           EOF
           export MOZCONFIG="$mozconfig"
           export MOZ_BUILD_DATE="$(date -u +%Y%m%d%H%M%S)"
+          export LDFLAGS="-L$ANDROID_LIBGCC_COMPAT ${LDFLAGS:-}"
           echo "MOZ_BUILD_DATE=$MOZ_BUILD_DATE" >> "$GITHUB_ENV"
+          echo "LDFLAGS=$LDFLAGS" >> "$GITHUB_ENV"
           echo "MOZCONFIG=$mozconfig" >> "$GITHUB_ENV"
           ./mach configure
 

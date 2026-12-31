@@ -77,6 +77,11 @@ publishes GeckoView into the local object-directory Maven repository, and then
 assembles the matching Fenix ABI split. This avoids resolving an unpublished
 timestamped GeckoView artifact from Mozilla's Maven repository.
 
+The workflow also exposes the NDK compiler-rt builtins archive as a temporary
+`libgcc.a`. This is a compatibility shim for this Firefox revision's configure
+checks, which still pass `-lgcc` although NDK r30 no longer provides that legacy
+filename.
+
 The workflow signs the ABI split APK after Gradle builds it. This is needed
 because this checkout intentionally has no source-level user-keystore signing
 configuration; no files outside `.github` are changed.
