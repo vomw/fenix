@@ -181,8 +181,12 @@ jobs:
           EOF
           export MOZCONFIG="$mozconfig"
           export MOZ_BUILD_DATE="$(date -u +%Y%m%d%H%M%S)"
+          export CC="$ANDROID_NDK_PATH/toolchains/llvm/prebuilt/linux-x86_64/bin/clang"
+          export CXX="$ANDROID_NDK_PATH/toolchains/llvm/prebuilt/linux-x86_64/bin/clang++"
           export LDFLAGS="-L$ANDROID_LIBGCC_COMPAT ${LDFLAGS:-}"
           echo "MOZ_BUILD_DATE=$MOZ_BUILD_DATE" >> "$GITHUB_ENV"
+          echo "CC=$CC" >> "$GITHUB_ENV"
+          echo "CXX=$CXX" >> "$GITHUB_ENV"
           echo "LDFLAGS=$LDFLAGS" >> "$GITHUB_ENV"
           echo "MOZCONFIG=$mozconfig" >> "$GITHUB_ENV"
           ./mach configure
