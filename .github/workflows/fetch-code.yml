@@ -27,7 +27,7 @@ jobs:
 
           lss_revision=fd00dbbd0c06a309c657d89e9430143b179ff6db
           lss_archive="$RUNNER_TEMP/linux-syscall-support.tar.gz"
-          curl --fail --location --retry 3 \
+          curl --fail --silent --show-error --location --retry 3 \
             "https://chromium.googlesource.com/linux-syscall-support/+archive/${lss_revision}.tar.gz" \
             --output "$lss_archive"
           mkdir -p "$RUNNER_TEMP/linux-syscall-support"
@@ -40,7 +40,7 @@ jobs:
           aa_stroke_revision=5776bdfc8ad664a1503db668fab397d818a5f98a
           aa_stroke_workflow="$source_root/third_party/rust/aa-stroke/.github/workflows/rust.yml"
           mkdir -p "$(dirname "$aa_stroke_workflow")"
-          curl --fail --location --retry 3 \
+          curl --fail --silent --show-error --location --retry 3 \
             "https://raw.githubusercontent.com/FirefoxGraphics/aa-stroke/${aa_stroke_revision}/.github/workflows/rust.yml" \
             --output "$aa_stroke_workflow"
           echo "6a9f1b122ea02367a2f1ff1fc7b9a728284ceb47fad12e1610cde9d760f4efc3  $aa_stroke_workflow" \
@@ -50,7 +50,7 @@ jobs:
             archive="$RUNNER_TEMP/crate-${crate_name}-${crate_version}.crate"
             extract="$RUNNER_TEMP/crate-${crate_name}-${crate_version}"
             if [[ ! -f "$archive" ]]; then
-              curl --fail --location --retry 3 \
+              curl --fail --silent --show-error --location --retry 3 \
                 "https://crates.io/api/v1/crates/${crate_name}/${crate_version}/download" \
                 --output "$archive"
             fi

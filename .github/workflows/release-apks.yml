@@ -60,7 +60,7 @@ jobs:
               exit 1
             fi
           done
-          chmod +x gradlew mach
+          chmod +x gradlew mach .github/scripts/run-quiet-command.sh
 
       - name: Restore the release keystore
         shell: bash
@@ -174,7 +174,7 @@ jobs:
           if [[ ! -f "$lss_header" ]]; then
             lss_revision=fd00dbbd0c06a309c657d89e9430143b179ff6db
             lss_archive="$RUNNER_TEMP/linux-syscall-support.tar.gz"
-            curl --fail --location --retry 3 \
+            curl --fail --silent --show-error --location --retry 3 \
               "https://chromium.googlesource.com/linux-syscall-support/+archive/${lss_revision}.tar.gz" \
               --output "$lss_archive"
             mkdir -p "$lss_dir"
@@ -190,7 +190,7 @@ jobs:
           if [[ ! -f "$aa_stroke_workflow" ]]; then
             aa_stroke_revision=5776bdfc8ad664a1503db668fab397d818a5f98a
             mkdir -p "$(dirname "$aa_stroke_workflow")"
-            curl --fail --location --retry 3 \
+            curl --fail --silent --show-error --location --retry 3 \
               "https://raw.githubusercontent.com/FirefoxGraphics/aa-stroke/${aa_stroke_revision}/.github/workflows/rust.yml" \
               --output "$aa_stroke_workflow"
           fi
@@ -201,7 +201,7 @@ jobs:
             archive="$RUNNER_TEMP/crate-${crate_name}-${crate_version}.crate"
             extract="$RUNNER_TEMP/crate-${crate_name}-${crate_version}"
             if [[ ! -f "$archive" ]]; then
-              curl --fail --location --retry 3 \
+              curl --fail --silent --show-error --location --retry 3 \
                 "https://crates.io/api/v1/crates/${crate_name}/${crate_version}/download" \
                 --output "$archive"
             fi
@@ -282,11 +282,13 @@ jobs:
         env:
           MOZILLA_OFFICIAL: '1'
           MOZ_AUTOMATION: '1'
+          MOZ_PARALLEL_BUILD: '2'
+          CARGO_BUILD_JOBS: '2'
         run: |
           set -euo pipefail
-          ./mach build
-          ./mach package
-          ./mach android archive-geckoview
+          .github/scripts/run-quiet-command.sh gecko-build ./mach build
+          .github/scripts/run-quiet-command.sh gecko-package ./mach package
+          .github/scripts/run-quiet-command.sh archive-geckoview ./mach android archive-geckoview
 
       - name: Build the release ABI splits
         env:
@@ -294,7 +296,8 @@ jobs:
           MOZ_AUTOMATION: '1'
         run: |
           set -euo pipefail
-          ./mach gradle --no-daemon --stacktrace \
+          .github/scripts/run-quiet-command.sh fenix-gradle \
+            ./mach gradle --no-daemon --stacktrace \
             -p mobile/android/fenix :app:assembleRelease -PdisableDebugSigning
 
       - name: Align, sign, and name each ABI APK
