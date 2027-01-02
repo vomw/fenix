@@ -12,7 +12,12 @@ command_pid=$!
 while kill -0 "$command_pid" 2>/dev/null; do
   sleep 60
   if kill -0 "$command_pid" 2>/dev/null; then
-    echo "$label is still running: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+    progress="$(grep -E 'Compiling |Finished |Entering directory|Leaving directory|[.]o$' "$log_file" | tail -n 1 | cut -c1-180 || true)"
+    if [[ -n "$progress" ]]; then
+      echo "$label is still running: $(date -u +%Y-%m-%dT%H:%M:%SZ); $progress"
+    else
+      echo "$label is still running: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+    fi
   fi
 done
 

@@ -282,8 +282,8 @@ jobs:
         env:
           MOZILLA_OFFICIAL: '1'
           MOZ_AUTOMATION: '1'
-          MOZ_PARALLEL_BUILD: '2'
-          CARGO_BUILD_JOBS: '2'
+          MOZ_PARALLEL_BUILD: '4'
+          CARGO_BUILD_JOBS: '4'
         run: |
           set -euo pipefail
           .github/scripts/run-quiet-command.sh gecko-build ./mach build
